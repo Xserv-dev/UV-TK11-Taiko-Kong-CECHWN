@@ -1,6 +1,0 @@
-build/
-*.o
-*.d
-firmware.elf
-firmware.bin
-firmware.map
