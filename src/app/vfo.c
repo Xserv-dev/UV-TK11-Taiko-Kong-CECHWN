@@ -33,6 +33,7 @@ static bool s_band_hold;
 static bool s_function_armed;
 /* Долгое MENU открывает настройки; отпускание уже не должно ничего делать. */
 static bool s_menu_swallow;
+static uint8_t s_ptt_pressed_mask;
 static char s_buf[12];
 static uint8_t s_len;
 static uint8_t s_frac;
@@ -225,6 +226,37 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     VFOMENU_HandleKey(key, event);
     return;
   }
+
+  if (!s_edit && (key == KEY_PTT || key == KEY_PTT2)) {
+    uint8_t key_mask = key == KEY_PTT ? 1u : 2u;
+    if (event == KEY_EVENT_PRESS) {
+      s_ptt_pressed_mask |= key_mask;
+      if (!RADIO_TxActive()) {
+        if (RADIO_TxStart())
+          set_msg("TX");
+        else {
+          s_ptt_pressed_mask = 0;
+          set_msg(RADIO_TxFrequencyAllowed(gVfo[gActiveVfo].f10)
+                      ? "FM ONLY"
+                      : "TX LOCK");
+        }
+      }
+      return;
+    }
+    if (event == KEY_EVENT_RELEASE) {
+      s_ptt_pressed_mask &= (uint8_t)~key_mask;
+      if (!s_ptt_pressed_mask && RADIO_TxActive()) {
+        RADIO_TxStop();
+        set_msg("RX");
+      }
+      return;
+    }
+    if (RADIO_TxActive())
+      return;
+  }
+
+  if (RADIO_TxActive())
+    return;
 
   if (!s_edit && !PANORAMA_Active() && event == KEY_EVENT_PRESS &&
       key == KEY_HASH) {
@@ -569,17 +601,23 @@ static void draw_panorama(void) {
   }
 }
 
-/* Battery percentage is optional; the status bar keeps the rest of the layout. */
+/* Battery text is optional; the status bar keeps the rest of the layout. */
 static void draw_cechwn_status(bool menu) {
   FillRect(0, 0, LCD_WIDTH, MENU_Y, C_FILL);
-  PrintSmallEx(2, 5, POS_L, C_CLEAR, "%s", menu ? "MENU" : "VFO");
-  PrintSmallEx(22, 5, POS_L, C_CLEAR, "%c", gActiveVfo ? 'B' : 'A');
+  PrintTinyEx(2, 1, POS_L, C_CLEAR, "%s",
+              menu ? "MENU" : (RADIO_TxActive() ? "TX" : "VFO"));
+  PrintTinyEx(22, 1, POS_L, C_CLEAR, "%c", gActiveVfo ? 'B' : 'A');
   if (s_function_armed)
-    PrintSmallEx(40, 5, POS_L, C_CLEAR, "F");
-  PrintSmallEx(50, 5, POS_L, C_CLEAR, "CECHWN");
-  if (SETTINGS_BatteryTextEnabled())
-    PrintSmallEx(127, 5, POS_R, C_CLEAR, "%02u%%",
-                 (unsigned)gBatteryPercent);
+    PrintTinyEx(40, 1, POS_L, C_CLEAR, "F");
+  PrintTinyEx(50, 1, POS_L, C_CLEAR, "CECHWN");
+  SettingsBatteryTextMode battery_text = SETTINGS_BatteryTextModeGet();
+  if (battery_text == SETTINGS_BATTXT_PERCENT)
+    PrintTinyEx(127, 1, POS_R, C_CLEAR, "%02u%%",
+                (unsigned)gBatteryPercent);
+  else if (battery_text == SETTINGS_BATTXT_VOLTAGE)
+    PrintTinyEx(127, 1, POS_R, C_CLEAR, "%u.%02uV",
+                (unsigned)(gBatteryVoltage / 100u),
+                (unsigned)(gBatteryVoltage % 100u));
 }
 
 void VFO_Render(void) {

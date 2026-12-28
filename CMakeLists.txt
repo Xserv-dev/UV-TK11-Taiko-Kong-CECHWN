@@ -6,6 +6,8 @@ set(CMAKE_TOOLCHAIN_FILE
 
 project(tk11_cechwn C ASM)
 
+option(TK11_EMULATOR_AUDIO "Use the virtual RX audio mailbox for emulator builds" OFF)
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
@@ -30,6 +32,9 @@ target_compile_definitions(tk11-cechwn PRIVATE
     PRINTF_DISABLE_SUPPORT_EXPONENTIAL
     PRINTF_DISABLE_SUPPORT_LONG_LONG
     PRINTF_DISABLE_SUPPORT_PTRDIFF_T)
+if(TK11_EMULATOR_AUDIO)
+    target_compile_definitions(tk11-cechwn PRIVATE CECHWN_EMULATOR_AUDIO=1)
+endif()
 target_compile_options(tk11-cechwn PRIVATE
     -mcpu=cortex-m3
     -mthumb

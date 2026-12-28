@@ -3,15 +3,14 @@
 #include "fonts/NumbersStepanv3.h"
 #include "fonts/NumbersStepanv4.h"
 #include "fonts/TomThumb.h"
+#include "fonts/f4hwn/f4hwn_font.h"
 #include "fonts/muMatrix8ptRegular.h"
 #include "fonts/symbols.h"
 #include <stdlib.h>
 #include <string.h>
 
 static Cursor cursor;
-
-static const GFXfont *const fonts[] = {&TomThumb, &MuMatrix8ptRegular, &dig_14,
-                                       &dig_11};
+static uint8_t s_font_variant;
 
 void UI_ClearStatus(void) { FillRect(0, 0, LCD_WIDTH, 7, C_CLEAR); }
 void UI_ClearScreen(void) {
@@ -385,6 +384,175 @@ static void printStr(const GFXfont *f, uint8_t x, uint8_t y, Color col,
   }
 }
 
+static uint16_t bitmapTextWidth(const char *text) {
+  uint16_t current = 0;
+  uint16_t maximum = 0;
+
+  for (; *text; text++) {
+    if (*text == '\n') {
+      if (current > maximum)
+        maximum = current;
+      current = 0;
+    } else if (*text != '\r') {
+      current += FONT_SMALL_WIDTH;
+    }
+  }
+  return current > maximum ? current : maximum;
+}
+
+static void printTinyText(uint8_t x, uint8_t y, TextPos pos, Color color,
+                          const char *fmt, va_list args) {
+  char text[64];
+  vsnprintf(text, sizeof(text), fmt, args);
+
+  const uint16_t length = (uint16_t)strlen(text);
+  const uint16_t width = length == 0u ? 0u : (uint16_t)(length * 4u - 1u);
+  int16_t px = x;
+  if (pos == POS_C)
+    px -= width / 2u;
+  else if (pos == POS_R)
+    px -= width;
+
+  for (const char *p = text; *p; p++, px += 4) {
+    const uint8_t c = (uint8_t)*p;
+    if (c < ' ' || c > '~')
+      continue;
+
+    const uint8_t *glyph = gFont3x5[c - ' '];
+    for (uint8_t col = 0; col < 3u; col++) {
+      for (uint8_t row = 0; row < 5u; row++) {
+        if ((glyph[col] & (1u << row)) == 0u)
+          continue;
+        const int16_t draw_x = px + col;
+        const int16_t draw_y = y + row;
+        if (draw_x >= 0 && draw_x < LCD_WIDTH &&
+            draw_y >= 0 && draw_y < LCD_HEIGHT)
+          PutPixel((uint8_t)draw_x, (uint8_t)draw_y, color);
+      }
+    }
+  }
+}
+
+static void printBitmapText(uint8_t x, uint8_t y, TextPos pos, Color color,
+                            const char *fmt, va_list args) {
+  char text[64];
+  vsnprintf(text, sizeof(text), fmt, args);
+
+  int16_t px = x;
+  if (pos == POS_C)
+    px -= bitmapTextWidth(text) / 2u;
+  else if (pos == POS_R)
+    px -= bitmapTextWidth(text);
+
+  int16_t origin_x = px;
+  int16_t baseline = y;
+  const uint8_t *font = FONT_GetSmallFont(s_font_variant, false);
+
+  for (const char *p = text; *p; p++) {
+    const uint8_t c = (uint8_t)*p;
+    if (c == '\n') {
+      px = origin_x;
+      baseline += 8;
+      continue;
+    }
+    if (c == '\r')
+      continue;
+
+    if (px >= 0 && px + FONT_SMALL_WIDTH > LCD_WIDTH) {
+      px = 0;
+      baseline += 8;
+    }
+
+    if (c >= '!' && c <= '~') {
+      const uint8_t *glyph =
+          font + (uint16_t)(c - '!') * FONT_SMALL_WIDTH;
+      for (uint8_t col = 0; col < FONT_SMALL_WIDTH; col++) {
+        for (uint8_t row = 0; row < 8u; row++) {
+          if ((glyph[col] & (1u << row)) == 0u)
+            continue;
+          const int16_t draw_x = px + col;
+          const int16_t draw_y = baseline - 7 + row;
+          if (draw_x >= 0 && draw_x < LCD_WIDTH &&
+              draw_y >= 0 && draw_y < LCD_HEIGHT)
+            PutPixel((uint8_t)draw_x, (uint8_t)draw_y, color);
+        }
+      }
+    }
+    px += FONT_SMALL_WIDTH;
+  }
+}
+
+static uint16_t fmtBitmapWidth(const char *fmt, va_list args) {
+  char text[64];
+  vsnprintf(text, sizeof(text), fmt, args);
+  return bitmapTextWidth(text);
+}
+
+static void printBigDigits(uint8_t x, uint8_t y, TextPos pos, Color color,
+                           const char *fmt, va_list args) {
+  char text[64];
+  uint16_t width = 0;
+  vsnprintf(text, sizeof(text), fmt, args);
+
+  for (const char *p = text; *p; p++)
+    width += *p == '.' ? 6u : 13u;
+
+  int16_t px = x;
+  if (pos == POS_C)
+    px -= width / 2u;
+  else if (pos == POS_R)
+    px -= width;
+
+  const int16_t top_y = (int16_t)y - 14;
+  for (const char *p = text; *p; p++) {
+    if (*p == '.') {
+      for (uint8_t dot_x = 1u; dot_x < 3u; dot_x++) {
+        for (uint8_t dot_y = 0; dot_y < 2u; dot_y++) {
+          const int16_t draw_x = px + dot_x;
+          const int16_t draw_y = top_y + 14 + dot_y;
+          if (draw_x >= 0 && draw_x < LCD_WIDTH &&
+              draw_y >= 0 && draw_y < LCD_HEIGHT)
+            PutPixel((uint8_t)draw_x, (uint8_t)draw_y, color);
+        }
+      }
+      px += 6;
+      continue;
+    }
+
+    uint8_t glyph[26] = {0};
+    uint8_t digit;
+    if (*p >= '0' && *p <= '9')
+      digit = (uint8_t)(*p - '0');
+    else if (*p == '-')
+      digit = 10u;
+    else
+      digit = 11u;
+
+    if (digit < 11u) {
+      FONT_DrawBigDigit(s_font_variant, digit, glyph, glyph + 13u);
+      for (uint8_t col = 0; col < 13u; col++) {
+        for (uint8_t row = 0; row < 16u; row++) {
+          const uint8_t bits = row < 8u ? glyph[col] : glyph[13u + col];
+          if ((bits & (1u << (row & 7u))) == 0u)
+            continue;
+          const int16_t draw_x = px + col;
+          const int16_t draw_y = top_y + row;
+          if (draw_x >= 0 && draw_x < LCD_WIDTH &&
+              draw_y >= 0 && draw_y < LCD_HEIGHT)
+            PutPixel((uint8_t)draw_x, (uint8_t)draw_y, color);
+        }
+      }
+    }
+    px += 13;
+  }
+}
+
+void UI_SetFontVariant(uint8_t variant) {
+  s_font_variant = variant < FONT_VARIANT_COUNT ? variant : 0u;
+}
+
+uint8_t UI_GetFontVariant(void) { return s_font_variant; }
+
 // ---------------------------------------------------------------------------
 // Публичные Print* функции
 // ---------------------------------------------------------------------------
@@ -404,30 +572,75 @@ static void printStr(const GFXfont *f, uint8_t x, uint8_t y, Color col,
     va_end(a);                                                                 \
   }
 
-P(Small, 0)  PX(Small, 0)
-P(Medium, 1) PX(Medium, 1)
-
-static uint16_t fmtWidth(const GFXfont *f, const char *fmt, va_list args) {
-  char buf[64];
-  vsnprintf(buf, 64, fmt, args);
-  int16_t x1, y1;
-  uint16_t w, h;
-  getTextBounds(buf, 0, 0, &x1, &y1, &w, &h, f);
-  return w;
+void PrintSmall(uint8_t x, uint8_t y, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printBitmapText(x, y, POS_L, C_FILL, fmt, args);
+  va_end(args);
 }
 
-#define TW(n, i)                                                               \
-  uint16_t TextWidth##n(const char *f, ...) {                                  \
-    va_list a;                                                                 \
-    va_start(a, f);                                                            \
-    uint16_t w = fmtWidth(fonts[i], f, a);                                     \
-    va_end(a);                                                                 \
-    return w;                                                                  \
-  }
+void PrintSmallEx(uint8_t x, uint8_t y, TextPos pos, Color color,
+                  const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printBitmapText(x, y, pos, color, fmt, args);
+  va_end(args);
+}
 
-TW(Small, 0) TW(Medium, 1)
-P(BigDigits, 3) PX(BigDigits, 3)
-P(BiggestDigits, 2) PX(BiggestDigits, 2)
+void PrintTinyEx(uint8_t x, uint8_t y, TextPos pos, Color color,
+                 const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printTinyText(x, y, pos, color, fmt, args);
+  va_end(args);
+}
+
+void PrintMedium(uint8_t x, uint8_t y, const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printBitmapText(x, y, POS_L, C_FILL, fmt, args);
+  va_end(args);
+}
+
+void PrintMediumEx(uint8_t x, uint8_t y, TextPos pos, Color color,
+                   const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printBitmapText(x, y, pos, color, fmt, args);
+  va_end(args);
+}
+
+uint16_t TextWidthSmall(const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  uint16_t width = fmtBitmapWidth(fmt, args);
+  va_end(args);
+  return width;
+}
+
+uint16_t TextWidthMedium(const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  uint16_t width = fmtBitmapWidth(fmt, args);
+  va_end(args);
+  return width;
+}
+
+void PrintBigDigitsEx(uint8_t x, uint8_t y, TextPos pos, Color color,
+                      const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printBigDigits(x, y, pos, color, fmt, args);
+  va_end(args);
+}
+
+void PrintBiggestDigitsEx(uint8_t x, uint8_t y, TextPos pos, Color color,
+                          const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  printBigDigits(x, y, pos, color, fmt, args);
+  va_end(args);
+}
 
 void PrintSymbolsEx(uint8_t x, uint8_t y, TextPos p, Color c, const char *f,
                     ...) {

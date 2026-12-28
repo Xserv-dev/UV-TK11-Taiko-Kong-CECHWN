@@ -1,0 +1,3 @@
+C:/Users/faste/Documents/GitHub/UVK5-K1V3-FIRMWARE-CUSTOM-CEC-F4HWN/tk11-cechwn-source/build-emu/CMakeFiles/tk11-cechwn.dir
+C:/Users/faste/Documents/GitHub/UVK5-K1V3-FIRMWARE-CUSTOM-CEC-F4HWN/tk11-cechwn-source/build-emu/CMakeFiles/edit_cache.dir
+C:/Users/faste/Documents/GitHub/UVK5-K1V3-FIRMWARE-CUSTOM-CEC-F4HWN/tk11-cechwn-source/build-emu/CMakeFiles/rebuild_cache.dir

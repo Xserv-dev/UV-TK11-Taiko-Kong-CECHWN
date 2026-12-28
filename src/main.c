@@ -127,6 +127,31 @@ static void scan_timer_stop(void) {
   g_scan_due = false;
 }
 
+static void show_power_on_message(void) {
+  SettingsPowerOnMessage mode = SETTINGS_PowerOnMessageGet();
+  if (mode == SETTINGS_PONMSG_NONE)
+    return;
+
+  bool show_logo =
+      mode == SETTINGS_PONMSG_LOGO || mode == SETTINGS_PONMSG_ALL;
+  bool show_voltage =
+      mode == SETTINGS_PONMSG_VOLTAGE || mode == SETTINGS_PONMSG_ALL;
+
+  UI_ClearStatus();
+  UI_ClearScreen();
+  if (show_logo) {
+    PrintMediumEx(LCD_WIDTH / 2u, 24, POS_C, C_FILL, "CECHWN");
+    PrintSmallEx(LCD_WIDTH / 2u, 35, POS_C, C_FILL, "TK11 FIRMWARE");
+  }
+  if (show_voltage)
+    PrintMediumEx(LCD_WIDTH / 2u, show_logo ? 53 : 39, POS_C, C_FILL,
+                  "%u.%02uV",
+                  (unsigned)(gBatteryVoltage / 100u),
+                  (unsigned)(gBatteryVoltage % 100u));
+  ST7565_Blit();
+  delay_ms(1200);
+}
+
 void BUART_Handler(void) {
   BuartIOctl(UART_IOCTL_RXINT_CLR, 0);
   BuartIOctl(UART_IOCTL_TXINT_CLR, 0);
@@ -215,6 +240,7 @@ int main(void) {
   BL_Activity();
   RADIO_Poll();
   debug_println("[tk11] vfo ready");
+  show_power_on_message();
 
   g_ui_dirty = true;
   uint32_t next_rssi = systick_ms();

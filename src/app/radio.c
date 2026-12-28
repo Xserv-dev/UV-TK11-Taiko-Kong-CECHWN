@@ -10,6 +10,7 @@
 #include "misc.h"
 #include "backlight.h"
 #include "rxled.h"
+#include "css_codes.h"
 #include "save.h"
 #include "spi_flash.h"
 
@@ -84,6 +85,11 @@ static const uint8_t FILTERS_B[] = {RF_SW_MW, RF_30,  RF_50, RF_150,
 Vfo gVfo[2];
 uint8_t gActiveVfo;
 
+static RadioCss s_rx_css[2];
+static RadioCss s_tx_css[2];
+static bool s_rx_css_open[2];
+static bool s_hf_active;
+
 static uint16_t s_rssi_raw[2];
 static uint8_t s_noise_raw[2];
 static uint8_t s_glitch_raw[2];
@@ -120,6 +126,95 @@ static bool s_bk_off[2];
 /* Временные пользователи неактивного тракта (панорама) держат его
  * включённым, даже если multiwatch выключен. */
 static uint8_t s_rx_force;
+static bool s_tx_active;
+static uint8_t s_tx_receiver;
+
+#define CSS_SAVE_VALUE_MASK 0x01FFu
+
+static uint16_t css_save_value(RadioCss css) {
+  switch (css.type) {
+  case RADIO_CSS_CTCSS:
+    return css.code < CSS_CTCSS_COUNT ? (uint16_t)(css.code + 1u) : 0u;
+  case RADIO_CSS_DCS:
+    return css.code < CSS_DCS_COUNT
+               ? (uint16_t)(CSS_CTCSS_COUNT + css.code + 1u)
+               : 0u;
+  case RADIO_CSS_DCS_INVERTED:
+    return css.code < CSS_DCS_COUNT
+               ? (uint16_t)(CSS_CTCSS_COUNT + CSS_DCS_COUNT + css.code + 1u)
+               : 0u;
+  default:
+    return 0u;
+  }
+}
+
+static RadioCss css_restore_value(uint16_t value) {
+  RadioCss css = {RADIO_CSS_OFF, 0};
+  if (value == 0u || value > CSS_CTCSS_COUNT + 2u * CSS_DCS_COUNT)
+    return css;
+  if (value <= CSS_CTCSS_COUNT) {
+    css.type = RADIO_CSS_CTCSS;
+    css.code = (uint8_t)(value - 1u);
+  } else if (value <= CSS_CTCSS_COUNT + CSS_DCS_COUNT) {
+    css.type = RADIO_CSS_DCS;
+    css.code = (uint8_t)(value - CSS_CTCSS_COUNT - 1u);
+  } else {
+    css.type = RADIO_CSS_DCS_INVERTED;
+    css.code =
+        (uint8_t)(value - CSS_CTCSS_COUNT - CSS_DCS_COUNT - 1u);
+  }
+  return css;
+}
+
+static uint32_t css_save_pair(uint8_t vfo) {
+  return (uint32_t)css_save_value(s_rx_css[vfo]) |
+         ((uint32_t)css_save_value(s_tx_css[vfo]) << 9);
+}
+
+static uint32_t css_restore_pair(const Vfo *v) {
+  return ((uint32_t)(v->filter >> 3) & 0x1Fu) |
+         (((uint32_t)(v->mod >> 2) & 0x3Fu) << 5) |
+         (((uint32_t)(v->bw >> 4) & 0x0Fu) << 11) |
+         (((uint32_t)(v->step >> 4) & 0x07u) << 15);
+}
+
+static void css_apply_rx(uint8_t i) {
+  const RadioCss css = s_rx_css[i];
+  if (gVfo[i].mod != RADIO_MOD_FM || css.type == RADIO_CSS_OFF) {
+    BK4819_ExitSubAu();
+    s_rx_css_open[i] = true;
+    return;
+  }
+
+  s_rx_css_open[i] = false;
+  if (css.type == RADIO_CSS_CTCSS)
+    BK4819_SetCTCSSFrequency(CSS_CTCSS_TENTHS_HZ[css.code]);
+  else
+    BK4819_SetCDCSSCodeWord(
+        CSS_DCS_Codeword(css.code, css.type == RADIO_CSS_DCS_INVERTED));
+}
+
+static bool css_detected(uint8_t i) {
+  const RadioCss css = s_rx_css[i];
+  if (gVfo[i].mod != RADIO_MOD_FM || css.type == RADIO_CSS_OFF)
+    return true;
+  if (css.type == RADIO_CSS_CTCSS)
+    return BK4819_GetCTCType() == 1u;
+  return BK4819_GetCDCSSCodeType() ==
+         (css.type == RADIO_CSS_DCS ? 1u : 2u);
+}
+
+static void css_apply_tx(uint8_t i) {
+  const RadioCss css = s_tx_css[i];
+  if (css.type == RADIO_CSS_OFF) {
+    BK4819_ExitSubAu();
+  } else if (css.type == RADIO_CSS_CTCSS) {
+    BK4819_SetCTCSSFrequency(CSS_CTCSS_TENTHS_HZ[css.code]);
+  } else {
+    BK4819_SetCDCSSCodeWord(
+        CSS_DCS_Codeword(css.code, css.type == RADIO_CSS_DCS_INVERTED));
+  }
+}
 
 /* AUDIO_PA_EN = GPIOC11 (LN4898): держим включённым только когда есть
  * реальный звук — открыт AF хотя бы одного BK или играет RDA5807. */
@@ -189,7 +284,6 @@ static void audio_gate_close(uint8_t i) {
 #define HF_CAL_ADDR 0x0A0340u
 #define HF_IF_DEFAULT (21400u * KHZ)
 static uint32_t s_hf_if_f10 = HF_IF_DEFAULT;
-static bool s_hf_active;
 
 /* Ключи антенн КВ (проверено на железе): на RX0 нужны RF_5VC (bit4) —
  * питание цепочки RXV→50RXV/30RXV — и 5R_EN (bit2); на RX1 — RF_30EN
@@ -361,6 +455,7 @@ static void apply_rx(uint8_t i) {
    * (RADIO_SquelchOpen), по нему же открывается AF (squelch_update_af). */
   BK4819_SquelchType(SQUELCH_RSSI_NOISE_GLITCH);
   BK4819_Squelch(v->sql_value, v->f10, 1u, 1u);
+  css_apply_rx(i);
 }
 
 static bool is_hf_active(void) {
@@ -377,6 +472,8 @@ static void apply_hf(uint32_t hf_f10) {
   /* RX0: ПЧ. Аудио открывается по шумодаву в squelch_update_af().
    * REG_33 = RF_5VC+5R_EN: RF_5VC питает RXV→50RXV/30RXV (ключи ANT1). */
   BK4819_SelectReceiver(0);
+  BK4819_ExitSubAu();
+  s_rx_css_open[0] = true;
   /* Переход из FM-вещания (RDA) гасит активный BK целиком; без возврата
    * в RX (REG_30=0) КВ-тракт остаётся немым. */
   if (s_bk_off[0])
@@ -400,6 +497,8 @@ static void apply_hf(uint32_t hf_f10) {
 
   /* RX1: LO в TX на f + ПЧ. */
   BK4819_SelectReceiver(1);
+  BK4819_ExitSubAu();
+  s_rx_css_open[1] = true;
   uint16_t hf_rx1 = (uint16_t)(RX1_BASE | HF_RX1_BITS);
   if (!s_fe_valid || s_fe_bits[1] != hf_rx1) {
     BK4819_WriteRegister(BK4819_REG_33, hf_rx1);
@@ -475,7 +574,8 @@ static void squelch_update_af(void) {
     /* sql_open/monitor — у тракта, который слушаем; аппаратный флаг — у
      * физического чипа i (в КВ слушаем RX0, настройки — активного VFO). */
     uint8_t cfg = s_hf_active ? gActiveVfo : i;
-    bool open = s_monitor[cfg] || (gVfo[cfg].sql_open && s_sql_rx[i]);
+    bool open = s_monitor[cfg] ||
+                (gVfo[cfg].sql_open && s_sql_rx[i] && s_rx_css_open[i]);
     if (s_af_valid[i] && s_af_open[i] == open)
       continue;
     if (open)
@@ -491,6 +591,9 @@ static void squelch_update_af(void) {
 
 /* Полная настройка обоих трактов с учётом КВ-режима. */
 static void radio_apply(void) {
+  if (s_tx_active)
+    return;
+
   /* Ручной выбор RF-фильтра убран: фильтр всегда по частоте. */
   gVfo[0].filter = RADIO_ScanFilter(0, gVfo[0].f10);
   gVfo[1].filter = RADIO_ScanFilter(1, gVfo[1].f10);
@@ -561,6 +664,11 @@ void RADIO_Init(void) {
   s_bk_off[0] = s_bk_off[1] = false;
   s_monitor[0] = s_monitor[1] = false;
   s_rx_force = 0;
+  for (uint8_t i = 0; i < 2u; i++) {
+    s_rx_css[i] = (RadioCss){RADIO_CSS_OFF, 0};
+    s_tx_css[i] = (RadioCss){RADIO_CSS_OFF, 0};
+    s_rx_css_open[i] = true;
+  }
   RDA5807_Init();
 
   BK4819_InitReceiver(0);
@@ -599,6 +707,14 @@ void RADIO_Restore(const Vfo *a, const Vfo *b, uint8_t active) {
   gVfo[1] = *b;
   for (uint8_t i = 0; i < 2u; i++) {
     Vfo *v = &gVfo[i];
+    uint32_t css = css_restore_pair(v);
+    s_rx_css[i] = css_restore_value((uint16_t)(css & CSS_SAVE_VALUE_MASK));
+    s_tx_css[i] =
+        css_restore_value((uint16_t)((css >> 9) & CSS_SAVE_VALUE_MASK));
+    v->filter &= 0x07u;
+    v->mod &= 0x03u;
+    v->bw &= 0x0Fu;
+    v->step &= 0x0Fu;
     if (v->f10 > F10_MAX)
       v->f10 = (i == 0u) ? 434u * MHZ : 145u * MHZ;
     if (v->mod >= RADIO_MOD_COUNT)
@@ -620,6 +736,22 @@ void RADIO_Restore(const Vfo *a, const Vfo *b, uint8_t active) {
   }
   gActiveVfo = active < 2u ? active : 0u;
   RADIO_Apply();
+}
+
+void RADIO_SaveVfo(uint8_t vfo, Vfo *out) {
+  if (vfo > 1u || !out)
+    return;
+
+  *out = gVfo[vfo];
+  const uint32_t css = css_save_pair(vfo);
+  out->filter =
+      (uint8_t)((out->filter & 0x07u) | ((css & 0x1Fu) << 3));
+  out->mod =
+      (uint8_t)((out->mod & 0x03u) | (((css >> 5) & 0x3Fu) << 2));
+  out->bw =
+      (uint8_t)((out->bw & 0x0Fu) | (((css >> 11) & 0x0Fu) << 4));
+  out->step =
+      (uint8_t)((out->step & 0x0Fu) | (((css >> 15) & 0x07u) << 4));
 }
 
 void RADIO_Apply(void) { radio_apply(); }
@@ -773,6 +905,54 @@ void RADIO_SetGainIndex(uint8_t idx) {
   SAVE_MarkDirty();
 }
 
+RadioCss RADIO_GetRxCss(uint8_t vfo) {
+  return vfo <= 1u ? s_rx_css[vfo] : (RadioCss){RADIO_CSS_OFF, 0};
+}
+
+RadioCss RADIO_GetTxCss(uint8_t vfo) {
+  return vfo <= 1u ? s_tx_css[vfo] : (RadioCss){RADIO_CSS_OFF, 0};
+}
+
+static bool css_valid(RadioCss css) {
+  switch (css.type) {
+  case RADIO_CSS_OFF:
+    return true;
+  case RADIO_CSS_CTCSS:
+    return css.code < CSS_CTCSS_COUNT;
+  case RADIO_CSS_DCS:
+  case RADIO_CSS_DCS_INVERTED:
+    return css.code < CSS_DCS_COUNT;
+  default:
+    return false;
+  }
+}
+
+bool RADIO_SetRxCss(uint8_t vfo, RadioCss css) {
+  if (vfo > 1u || !css_valid(css))
+    return false;
+  if (css.type == RADIO_CSS_OFF)
+    css.code = 0;
+  if (s_rx_css[vfo].type == css.type && s_rx_css[vfo].code == css.code)
+    return true;
+  s_rx_css[vfo] = css;
+  s_rx_css_open[vfo] = css.type == RADIO_CSS_OFF;
+  radio_apply();
+  SAVE_MarkDirty();
+  return true;
+}
+
+bool RADIO_SetTxCss(uint8_t vfo, RadioCss css) {
+  if (vfo > 1u || !css_valid(css))
+    return false;
+  if (css.type == RADIO_CSS_OFF)
+    css.code = 0;
+  if (s_tx_css[vfo].type == css.type && s_tx_css[vfo].code == css.code)
+    return true;
+  s_tx_css[vfo] = css;
+  SAVE_MarkDirty();
+  return true;
+}
+
 void RADIO_NextReceiver(void) {
   gActiveVfo = (uint8_t)(1u - gActiveVfo);
   /* Смена активного VFO может включать/выключать КВ-режим. */
@@ -788,6 +968,103 @@ void RADIO_ToggleSquelch(uint8_t i) {
   s_monitor[i] = !s_monitor[i];
   radio_apply();
 }
+
+bool RADIO_TxFrequencyAllowed(uint32_t f10) {
+  const uint32_t edge_guard_f10 = 1000u; /* 10 kHz emission guard */
+  return (f10 >= 28u * MHZ + edge_guard_f10 &&
+          f10 <= 297u * (MHZ / 10u) - edge_guard_f10) ||
+         (f10 >= 144u * MHZ + edge_guard_f10 &&
+          f10 <= 146u * MHZ - edge_guard_f10) ||
+         (f10 >= 430u * MHZ + edge_guard_f10 &&
+          f10 <= 440u * MHZ - edge_guard_f10);
+}
+
+bool RADIO_TxStart(void) {
+  if (s_tx_active)
+    return true;
+  if (gActiveVfo > 1u)
+    return false;
+
+  Vfo *v = &gVfo[gActiveVfo];
+  if (!RADIO_TxFrequencyAllowed(v->f10) || v->mod != RADIO_MOD_FM)
+    return false;
+
+  s_tx_receiver = gActiveVfo;
+
+  if (s_rda_active) {
+    RDA5807_Sleep();
+    s_rda_active = false;
+  }
+
+  audio_gate_close(0);
+  audio_gate_close(1);
+  RADIO_RefreshAudio();
+
+  if (s_bk_off[0]) {
+    BK4819_SelectReceiver(0);
+    BK4819_RX_TurnOn();
+    s_bk_off[0] = false;
+  }
+  if (s_bk_off[s_tx_receiver]) {
+    BK4819_SelectReceiver(s_tx_receiver);
+    BK4819_RX_TurnOn();
+    s_bk_off[s_tx_receiver] = false;
+  }
+
+  uint8_t saved_filter = gVfo[0].filter;
+  gVfo[0].filter = RADIO_ScanFilter(0, v->f10);
+  uint16_t tx_gpio = (uint16_t)(rx0_bits() | B(1)); /* TK11 5T_EN */
+  apply_frontend();
+  gVfo[0].filter = saved_filter;
+
+  uint8_t other = s_tx_receiver ^ 1u;
+  if (other != 0u && !s_bk_off[other]) {
+    BK4819_SelectReceiver(other);
+    BK4819_Sleep();
+    s_bk_off[other] = true;
+  }
+
+  BK4819_SelectReceiver(s_tx_receiver);
+  BK4819_SetAF(BK4819_AF_MUTE);
+  BK4819_SetModulation(MOD_FM);
+  BK4819_SetFilterBandwidth((BK4819_FilterBandwidth_t)v->bw);
+  BK4819_TuneTo(v->f10, false);
+  BK4819_PrepareTransmit();
+  css_apply_tx(gActiveVfo);
+  delay_ms(10);
+  /* Use minimum PA bias until TK11 TX calibration is available. */
+  BK4819_SetupPowerAmplifier(0, v->f10);
+  delay_ms(5);
+
+  BK4819_SelectReceiver(0);
+  BK4819_WriteRegister(BK4819_REG_33, tx_gpio);
+  s_fe_bits[0] = tx_gpio;
+  s_fe_valid = true;
+  delay_ms(10);
+  BK4819_SelectReceiver(s_tx_receiver);
+
+  s_tx_active = true;
+  return true;
+}
+
+void RADIO_TxStop(void) {
+  if (!s_tx_active)
+    return;
+
+  BK4819_SelectReceiver(0);
+  uint16_t rx_gpio = rx0_bits();
+  BK4819_WriteRegister(BK4819_REG_33, rx_gpio);
+  s_fe_bits[0] = rx_gpio;
+  s_fe_valid = true;
+
+  BK4819_SelectReceiver(s_tx_receiver);
+  BK4819_WriteRegister(BK4819_REG_36, 0);
+  BK4819_TurnsOffTones_TurnsOnRX();
+  s_tx_active = false;
+  radio_apply();
+}
+
+bool RADIO_TxActive(void) { return s_tx_active; }
 
 bool RADIO_TuneTo(uint32_t f10) {
   if (f10 > F10_MAX)
@@ -863,18 +1140,23 @@ uint16_t RADIO_ReceiverReg(uint8_t i, uint8_t reg) {
 bool RADIO_PaOn(void) { return s_pa_on; }
 
 void RADIO_Poll(void) {
+  if (s_tx_active)
+    return;
+
   BK4819_SelectReceiver(0);
   if (rx_required(0)) {
     s_rssi_raw[0] = BK4819_GetRSSI();
     s_noise_raw[0] = BK4819_GetNoise();
     s_glitch_raw[0] = BK4819_GetGlitch();
     s_sql_rx[0] = BK4819_IsSquelchOpen();
+    s_rx_css_open[0] = s_hf_active ? true : css_detected(0);
   } else {
     /* Погашенный (REG_30=0) чип ничего осмысленного не отдаёт. */
     s_rssi_raw[0] = 0;
     s_noise_raw[0] = 0;
     s_glitch_raw[0] = 0;
     s_sql_rx[0] = false;
+    s_rx_css_open[0] = false;
   }
   if (s_hf_active) {
     /* RX1 в КВ-режиме передаёт (LO), своих RSSI/noise/glitch/шумодава нет. */
@@ -882,17 +1164,20 @@ void RADIO_Poll(void) {
     s_noise_raw[1] = s_noise_raw[0];
     s_glitch_raw[1] = s_glitch_raw[0];
     s_sql_rx[1] = s_sql_rx[0];
+    s_rx_css_open[1] = true;
   } else if (rx_required(1)) {
     BK4819_SelectReceiver(1);
     s_rssi_raw[1] = BK4819_GetRSSI();
     s_noise_raw[1] = BK4819_GetNoise();
     s_glitch_raw[1] = BK4819_GetGlitch();
     s_sql_rx[1] = BK4819_IsSquelchOpen();
+    s_rx_css_open[1] = css_detected(1);
   } else {
     s_rssi_raw[1] = 0;
     s_noise_raw[1] = 0;
     s_glitch_raw[1] = 0;
     s_sql_rx[1] = false;
+    s_rx_css_open[1] = false;
   }
   if (s_rda_active) {
     uint16_t r = RDA5807_Rssi();

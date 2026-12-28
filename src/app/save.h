@@ -31,8 +31,8 @@ typedef struct {
   uint32_t scan_confirm;
 
   Vfo vfo[2];
-  uint8_t active_vfo; /* bit 0: active VFO, bit 7: following UI fields valid */
-  uint8_t battery_text;
+  uint8_t active_vfo; /* bit 0: VFO, bits 1-2: POnMsg, bits 3-6: font, bit 7: UI fields valid */
+  uint8_t battery_text; /* SettingsBatteryTextMode */
   uint8_t display_inverse;
   uint8_t menu_carousel;
 } SaveData;

@@ -287,12 +287,14 @@ static void snapshot(SaveData *d) {
   d->scan_margin = (uint8_t)SCAN_Margin();
   d->scan_dwell = SCAN_Dwell();
   d->scan_confirm = SCAN_Confirm();
-  d->vfo[0] = gVfo[0];
-  d->vfo[1] = gVfo[1];
+  RADIO_SaveVfo(0, &d->vfo[0]);
+  RADIO_SaveVfo(1, &d->vfo[1]);
   d->vfo[0].sql_open = false;
   d->vfo[1].sql_open = false;
-  d->active_vfo = (gActiveVfo & 1u) | SAVE_UI_SETTINGS_VALID;
-  d->battery_text = SETTINGS_BatteryTextEnabled();
+  d->active_vfo = (gActiveVfo & 1u) | SAVE_UI_SETTINGS_VALID |
+                  ((uint8_t)SETTINGS_PowerOnMessageGet() << 1) |
+                  ((SETTINGS_FontVariantGet() & 0x0Fu) << 3);
+  d->battery_text = (uint8_t)SETTINGS_BatteryTextModeGet();
   d->display_inverse = SETTINGS_DisplayInverted();
   d->menu_carousel = MENU_CarouselEnabled();
 }
@@ -467,4 +469,7 @@ void SAVE_Print(void) {
   debug_hex("[cfg] battery/invert/menu",
             ((uint32_t)d.battery_text << 16) |
                 ((uint32_t)d.display_inverse << 8) | d.menu_carousel);
+  debug_hex("[cfg] power-on message",
+            (d.active_vfo >> 1) & 0x03u);
+  debug_hex("[cfg] font variant", (d.active_vfo >> 3) & 0x0Fu);
 }

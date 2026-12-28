@@ -8,7 +8,8 @@
 /* Перенос меню из k1-fw под клавиатуру TK11 (нет UP/DOWN/F):
  *   LEFT/RIGHT  — выбор пункта (с автоповтором);
  *   STAR/HASH   — изменить значение (+ / -), STAR = вверх, HASH = вниз;
- *   MENU        — войти в подменю / выполнить пункт (у значения — +1);
+ *   MENU        — войти в подменю / выполнить пункт (обычное значение +1);
+ *                 у отмеченного пункта включает режим изменения стрелками;
  *   EXIT        — назад / закрыть;
  *   цифры       — быстрый переход к пункту (1..9, 0 = 10-й).
  *
@@ -28,6 +29,7 @@ static uint8_t s_top;
 
 static Menu *s_active;
 static bool s_carousel_enabled = true;
+static bool s_arrows_change_value;
 
 static void render_carousel(Menu *m) {
   const MenuItem *item = &m->items[m->i];
@@ -64,6 +66,8 @@ static void render_carousel(Menu *m) {
   if (item->get_value_text) {
     char value[24];
     item->get_value_text(item, value, sizeof(value));
+    if (s_arrows_change_value && item->arrows_change_value)
+      PrintSmallEx(detail_x, (uint8_t)(m->y + 8u), POS_C, C_FILL, "EDIT");
     PrintMediumEx(detail_x, detail_y, POS_C, C_FILL, "%s", value);
   } else if (item->submenu) {
     PrintMediumEx(detail_x, detail_y, POS_C, C_FILL, "OPEN");
@@ -94,6 +98,7 @@ static void menu_init(Menu *m) {
 
   if (m->num_items && m->i >= m->num_items)
     m->i = 0;
+  s_arrows_change_value = false;
 
   if (m->on_enter)
     m->on_enter();
@@ -102,10 +107,14 @@ static void menu_init(Menu *m) {
 void MENU_Init(Menu *menu) {
   s_active = menu;
   s_top = 0;
+  s_arrows_change_value = false;
   menu_init(menu);
 }
 
-void MENU_Deinit(void) { s_active = NULL; }
+void MENU_Deinit(void) {
+  s_active = NULL;
+  s_arrows_change_value = false;
+}
 
 bool MENU_IsActive(void) { return s_active != NULL; }
 
@@ -186,10 +195,16 @@ void MENU_Render(void) {
     if (m->render_item) {
       m->render_item(idx, (uint8_t)r);
     } else {
+      const char *edit_marker =
+          idx == m->i && s_arrows_change_value && item->arrows_change_value
+              ? " *"
+              : "";
       if (medium)
-        PrintMediumEx((uint8_t)(px + 2), by, POS_L, C_FILL, "%s", item->name);
+        PrintMediumEx((uint8_t)(px + 2), by, POS_L, C_FILL, "%s%s",
+                      item->name, edit_marker);
       else
-        PrintSmallEx((uint8_t)(px + 2), by, POS_L, C_FILL, "%s", item->name);
+        PrintSmallEx((uint8_t)(px + 2), by, POS_L, C_FILL, "%s%s", item->name,
+                     edit_marker);
 
       if (item->submenu) {
         if (medium)
@@ -223,6 +238,7 @@ void MENU_Render(void) {
 bool MENU_Back(void) {
   if (!s_active)
     return false;
+  s_arrows_change_value = false;
 
   if (s_top > 0) {
     s_active = s_stack[--s_top];
@@ -254,16 +270,35 @@ bool MENU_HandleInput(KEY_Code_t key, KEY_State_t state) {
 
   const bool has_items = m->items && m->num_items;
 
-  if (handle_nav(key, state))
-    return true;
-
   if (!has_items) {
+    if (handle_nav(key, state))
+      return true;
     if (m->action && m->action(m->i, key, state))
       return true;
     return false;
   }
 
   const MenuItem *item = &m->items[m->i];
+
+  if (s_arrows_change_value && item->arrows_change_value) {
+    if (key == KEY_LEFT || key == KEY_RIGHT) {
+      if ((state == KEY_EVENT_PRESS || state == KEY_EVENT_REPEAT) &&
+          item->change_value)
+        item->change_value(item, key == KEY_RIGHT);
+      return true;
+    }
+    if (key == KEY_MENU && state == KEY_EVENT_RELEASE) {
+      s_arrows_change_value = false;
+      return true;
+    }
+    if (key == KEY_EXIT && state == KEY_EVENT_RELEASE) {
+      s_arrows_change_value = false;
+      return MENU_Back();
+    }
+  }
+
+  if (handle_nav(key, state))
+    return true;
 
   /* Значение меняем на отпускании (один шаг) и на автоповторе. HOLD
    * пропускаем, иначе первое удержание даст лишний шаг. */
@@ -282,6 +317,7 @@ bool MENU_HandleInput(KEY_Code_t key, KEY_State_t state) {
           s_stack[s_top++] = m;
           s_active = item->submenu;
           s_active->i = 0;
+          s_arrows_change_value = false;
           menu_init(s_active);
         }
         return true;
@@ -289,7 +325,10 @@ bool MENU_HandleInput(KEY_Code_t key, KEY_State_t state) {
       if (item->action)
         return item->action(item, key, state);
       if (item->change_value) {
-        item->change_value(item, true);
+        if (item->arrows_change_value)
+          s_arrows_change_value = true;
+        else
+          item->change_value(item, true);
         return true;
       }
       return true;
@@ -300,8 +339,10 @@ bool MENU_HandleInput(KEY_Code_t key, KEY_State_t state) {
     default:
       if (key >= KEY_0 && key <= KEY_9) {
         uint16_t idx = (key == KEY_0) ? 9u : (uint16_t)(key - KEY_1);
-        if (idx < m->num_items)
+        if (idx < m->num_items) {
+          s_arrows_change_value = false;
           m->i = idx;
+        }
         return true;
       }
       break;

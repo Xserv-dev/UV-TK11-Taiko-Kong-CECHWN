@@ -12,6 +12,18 @@ typedef enum {
   RADIO_MOD_COUNT,
 } RadioMod;
 
+typedef enum {
+  RADIO_CSS_OFF = 0,
+  RADIO_CSS_CTCSS,
+  RADIO_CSS_DCS,
+  RADIO_CSS_DCS_INVERTED,
+} RadioCssType;
+
+typedef struct {
+  RadioCssType type;
+  uint8_t code;
+} RadioCss;
+
 /* Радиочастотные фильтры переднего плана (ключи REG_33). */
 typedef enum {
   RF_SW_MW = 0,
@@ -56,6 +68,10 @@ void RADIO_NextStepSize(void);
 void RADIO_NextReceiver(void);     /* A/B */
 void RADIO_ToggleSquelch(uint8_t vfo);
 bool RADIO_TuneTo(uint32_t f10);
+bool RADIO_TxFrequencyAllowed(uint32_t f10);
+bool RADIO_TxStart(void);
+void RADIO_TxStop(void);
+bool RADIO_TxActive(void);
 
 /* Прямая установка параметров активного VFO (меню радио). */
 void RADIO_SetMod(uint8_t mod);
@@ -65,6 +81,13 @@ uint8_t RADIO_SquelchValue(void);
 void RADIO_SetSquelchValue(uint8_t v);
 uint8_t RADIO_GainIndex(void);
 void RADIO_SetGainIndex(uint8_t idx);
+RadioCss RADIO_GetRxCss(uint8_t vfo);
+RadioCss RADIO_GetTxCss(uint8_t vfo);
+bool RADIO_SetRxCss(uint8_t vfo, RadioCss css);
+bool RADIO_SetTxCss(uint8_t vfo, RadioCss css);
+/* Snapshot helper stores both CSS selections in unused upper bits of VFO
+ * fields, keeping the existing 48-byte nonvolatile record compatible. */
+void RADIO_SaveVfo(uint8_t vfo, Vfo *out);
 
 void RADIO_Poll(void);
 /* Отключение периодического опроса RSSI и перерисовки экрана. */

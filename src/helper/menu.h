@@ -19,6 +19,7 @@ typedef struct MenuItem {
   Menu *submenu;
   bool (*action)(const struct MenuItem *item, KEY_Code_t key,
                  KEY_State_t state);
+  bool arrows_change_value;
 } MenuItem;
 
 struct Menu {

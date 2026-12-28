@@ -65,6 +65,8 @@ void PrintMedium(uint8_t x, uint8_t y, const char *pattern, ...);
 
 void PrintSmallEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                   const char *pattern, ...);
+void PrintTinyEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
+                 const char *pattern, ...);
 void PrintMediumEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                        const char *pattern, ...);
 void PrintBigDigitsEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
@@ -73,6 +75,8 @@ void PrintBiggestDigitsEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                           const char *pattern, ...);
 void PrintSymbolsEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                     const char *pattern, ...);
+void UI_SetFontVariant(uint8_t variant);
+uint8_t UI_GetFontVariant(void);
 void FSmall(uint8_t x, uint8_t y, TextPos align, uint32_t frequency);
 
 /* Ширина текста в пикселях (та же, что использует POS_R-выравнивание). */

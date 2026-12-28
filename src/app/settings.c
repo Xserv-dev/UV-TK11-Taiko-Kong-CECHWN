@@ -18,9 +18,11 @@
 #include "torch.h"
 #include "loot.h"
 #include "vfomenu.h"
+#include "../ui/graphics.h"
+#include "../ui/fonts/f4hwn/f4hwn_font.h"
 
-/* Настройки, которые имеет смысл менять на приёмнике TK11. Всё остальное
- * из k1-fw (TX, батарея, EQ) здесь неприменимо. */
+/* Настройки, которые имеет смысл менять на приёмнике TK11. TX и EQ не
+ * поддерживаются этим target. */
 typedef enum {
   ST_CONTRAST,
   ST_BL_MAX,
@@ -29,6 +31,7 @@ typedef enum {
   ST_BL_SQL,
   ST_RSSI,
   ST_BAT_TEXT,
+  ST_PONMSG,
   ST_INVERT,
   ST_MENU_STYLE,
   ST_MULTIWATCH,
@@ -50,7 +53,9 @@ typedef enum {
 } SettingId;
 
 static uint8_t s_contrast = 10; /* ST7565_Init ставит 10 */
-static bool s_battery_text = true;
+static SettingsBatteryTextMode s_battery_text = SETTINGS_BATTXT_PERCENT;
+static SettingsPowerOnMessage s_power_on_message = SETTINGS_PONMSG_NONE;
+static uint8_t s_font_variant;
 static bool s_display_inverted;
 static bool s_active;
 static uint8_t s_unavailable_feature = 0xFFu;
@@ -80,6 +85,8 @@ static uint32_t setting_get(uint8_t s) {
     return RADIO_RssiUpdatesEnabled();
   case ST_BAT_TEXT:
     return s_battery_text;
+  case ST_PONMSG:
+    return s_power_on_message;
   case ST_INVERT:
     return s_display_inverted;
   case ST_MENU_STYLE:
@@ -129,7 +136,14 @@ static void setting_set(uint8_t s, uint32_t v) {
     RADIO_SetRssiUpdates(v != 0);
     break;
   case ST_BAT_TEXT:
-    s_battery_text = v != 0;
+    s_battery_text = v <= SETTINGS_BATTXT_VOLTAGE
+                         ? (SettingsBatteryTextMode)v
+                         : SETTINGS_BATTXT_PERCENT;
+    break;
+  case ST_PONMSG:
+    s_power_on_message = v <= SETTINGS_PONMSG_ALL
+                             ? (SettingsPowerOnMessage)v
+                             : SETTINGS_PONMSG_NONE;
     break;
   case ST_INVERT:
     s_display_inverted = v != 0;
@@ -175,12 +189,26 @@ static void setting_step(uint8_t s, bool up) {
 
   switch (s) {
   case ST_RSSI:
-  case ST_BAT_TEXT:
   case ST_INVERT:
   case ST_MENU_STYLE:
   case ST_MULTIWATCH:
   case ST_TORCH:
     v = !v;
+    break;
+  case ST_BAT_TEXT:
+    if (up)
+      v = v == SETTINGS_BATTXT_PERCENT
+              ? SETTINGS_BATTXT_VOLTAGE
+              : (v == SETTINGS_BATTXT_VOLTAGE ? SETTINGS_BATTXT_NONE
+                                               : SETTINGS_BATTXT_PERCENT);
+    else
+      v = v == SETTINGS_BATTXT_PERCENT
+              ? SETTINGS_BATTXT_NONE
+              : (v == SETTINGS_BATTXT_NONE ? SETTINGS_BATTXT_VOLTAGE
+                                           : SETTINGS_BATTXT_PERCENT);
+    break;
+  case ST_PONMSG:
+    v = step_val(v, SETTINGS_PONMSG_NONE, SETTINGS_PONMSG_ALL, 1, up);
     break;
   case ST_BL_MAX:
   case ST_BL_MIN:
@@ -225,8 +253,21 @@ static void get_val(const MenuItem *item, char *buf, uint8_t buf_size) {
   const uint32_t v = setting_get(s);
 
   switch (s) {
-  case ST_RSSI:
   case ST_BAT_TEXT:
+    snprintf(buf, buf_size, "%s",
+             v == SETTINGS_BATTXT_PERCENT
+                 ? "Percent"
+                 : (v == SETTINGS_BATTXT_VOLTAGE ? "Voltage" : "None"));
+    break;
+  case ST_PONMSG:
+    snprintf(buf, buf_size, "%s",
+             v == SETTINGS_PONMSG_LOGO
+                 ? "Logo"
+                 : (v == SETTINGS_PONMSG_VOLTAGE
+                        ? "Voltage"
+                        : (v == SETTINGS_PONMSG_ALL ? "All" : "None")));
+    break;
+  case ST_RSSI:
   case ST_INVERT:
   case ST_MULTIWATCH:
   case ST_TORCH:
@@ -368,7 +409,7 @@ static const MenuItem displayItems[] = {
      .setting = ST_RSSI,
      .get_value_text = get_val,
      .change_value = change_val},
-    {.name = "Battery %",
+    {.name = "BatTxt",
      .setting = ST_BAT_TEXT,
      .get_value_text = get_val,
      .change_value = change_val},
@@ -499,23 +540,50 @@ static Menu settingsRoot = {
 };
 
 uint8_t SETTINGS_Contrast(void) { return s_contrast; }
-bool SETTINGS_BatteryTextEnabled(void) { return s_battery_text; }
+SettingsBatteryTextMode SETTINGS_BatteryTextModeGet(void) {
+  return s_battery_text;
+}
+SettingsPowerOnMessage SETTINGS_PowerOnMessageGet(void) {
+  return s_power_on_message;
+}
+void SETTINGS_ChangePowerOnMessage(bool up) { setting_step(ST_PONMSG, up); }
+uint8_t SETTINGS_FontVariantGet(void) { return s_font_variant; }
+
+void SETTINGS_ChangeFontVariant(bool up) {
+  s_font_variant = up ? (uint8_t)((s_font_variant + 1u) % FONT_VARIANT_COUNT)
+                      : (uint8_t)((s_font_variant + FONT_VARIANT_COUNT - 1u) %
+                                  FONT_VARIANT_COUNT);
+  UI_SetFontVariant(s_font_variant);
+  SAVE_MarkDirty();
+}
+
 bool SETTINGS_DisplayInverted(void) { return s_display_inverted; }
 
 void SETTINGS_Init(void) {
   SaveData d;
   s_contrast = 10;
-  s_battery_text = true;
+  s_battery_text = SETTINGS_BATTXT_PERCENT;
+  s_power_on_message = SETTINGS_PONMSG_NONE;
+  s_font_variant = 0u;
   s_display_inverted = false;
   MENU_SetCarouselEnabled(true);
   ST7565_SetContrast(s_contrast);
   ST7565_SetInvert(false);
+  UI_SetFontVariant(s_font_variant);
 
   if (!SAVE_Load(&d))
     return;
 
   if (d.active_vfo & SAVE_UI_SETTINGS_VALID) {
-    s_battery_text = d.battery_text != 0;
+    s_battery_text = d.battery_text <= SETTINGS_BATTXT_VOLTAGE
+                         ? (SettingsBatteryTextMode)d.battery_text
+                         : SETTINGS_BATTXT_PERCENT;
+    s_power_on_message =
+        (SettingsPowerOnMessage)((d.active_vfo >> 1) & 0x03u);
+    s_font_variant = (uint8_t)((d.active_vfo >> 3) & 0x0Fu);
+    if (s_font_variant >= FONT_VARIANT_COUNT)
+      s_font_variant = 0u;
+    UI_SetFontVariant(s_font_variant);
     s_display_inverted = d.display_inverse != 0;
     MENU_SetCarouselEnabled(d.menu_carousel != 0);
     ST7565_SetInvert(s_display_inverted);
