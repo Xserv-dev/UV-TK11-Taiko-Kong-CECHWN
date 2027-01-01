@@ -4,8 +4,8 @@
 #include "../driver/keyboard.h"
 #include "type.h"
 
-/* Анализатор спектра: первый приёмник свипует выбранный диапазон, второй
- * слушает найденные сигналы (в отличие от k1-fw проход не останавливается). */
+/* Spectrum analyzer: The first receiver will swipe the selected range, second
+ * hears the signals found (unlike k1-fw pass doesn't stop). */
 bool ANALYSER_IsActive(void);
 bool ANALYSER_Start(void);
 void ANALYSER_Stop(void);

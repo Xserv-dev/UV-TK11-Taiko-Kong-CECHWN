@@ -1,11 +1,10 @@
 #include "bk4819.h"
-#include "../app/settings.h"
 #include "delay.h"
 #include "gpio.h"
 #include "spi.h"
 #include "systick.h"
 
-/* Кэши регистров — отдельные для каждого чипа (индекс = 0/1). */
+/* Cash registers. — single-chip (index = 0/1). */
 static uint16_t gGpioOutState[2] = {0xFF00, 0xFF00};
 
 static uint16_t reg30_cache[2];
@@ -24,16 +23,12 @@ static uint16_t gRegCache_47[2] = {0xFFFF, 0xFFFF}; // REG_47 AF mode
 static uint16_t gRegCache_7E[2] = {0xFFFF, 0xFFFF}; // REG_7E AGC
 static uint16_t gRegCache_73[2] = {0xFFFF, 0xFFFF}; // REG_73 AFC
 
-static inline uint16_t scale_frequency(uint16_t frequency) {
-  return (uint16_t)((((uint32_t)frequency * 1353245u) + (1u << 16)) >> 17);
-}
-
-/* Активный приёмник. CS низкий = выбор; Deselect после каждой транзакции
-   отпускает линию, поэтому Select нужен перед КАЖДОЙ посылкой. */
+/* Active receiver. CS lowly = choice; Deselect after each transaction
+   let down, therefore Select You need it before every package.. */
 static uint8_t gCurrentReceiver = 0;
 
-/* Bit-bang чувствителен к таймингу: SysTick/IRQ между фронтами рвут кадр
-   (наблюдались то верные дефолты, то нули). Гасим прерывания на транзакцию. */
+/* Bit-bang timing-sensitive: SysTick/IRQ frame-to-front
+   (We've seen the right defaults., zero). Gasim interruptions per transaction. */
 static inline uint32_t bk_irq_save(void) {
   uint32_t p;
   __asm volatile("mrs %0, primask" : "=r"(p));
@@ -92,8 +87,8 @@ static bool _cache_skip(BK4819_REGISTER_t reg, uint16_t data) {
 }
 
 void BK4819_WriteRegister(BK4819_REGISTER_t reg, uint16_t data) {
-  /* Прямая запись REG_47 (SetAF, КВ-LO) меняет и тип модуляции:
-   * сбрасываем кэш SetModulation, чтобы после неё он переприменился. */
+  /* Live recording. REG_47 (SetAF, HF-LO) It also changes the type of modulation:
+   * drop off SetModulation, So he can reapply after it.. */
   if (reg == BK4819_REG_47)
     gLastModulation[gCurrentReceiver] = 255;
   if (_cache_skip(reg, data))
@@ -101,7 +96,7 @@ void BK4819_WriteRegister(BK4819_REGISTER_t reg, uint16_t data) {
   uint32_t pm = bk_irq_save();
   SPI_Bk4819Select(gCurrentReceiver);
   SPI_Bk4819Write(reg);
-  SPI_Bk4819WriteWord(data); // <-- было spi_write_word(data)
+  SPI_Bk4819WriteWord(data); // <-- was spi_write_word(data)
   SPI_Bk4819Deselect();
   bk_irq_restore(pm);
 }
@@ -167,6 +162,11 @@ typedef struct {
 
 static const AgcConfig AGC_DEFAULT = {0, 56, 84};
 static const AgcConfig AGC_FAST = {0, 32, 50};
+
+// Tone frequency (Hz) -> REG_71/72 control word (as in k1-fw bk4829.c)
+static inline uint16_t scale_frequency(uint16_t freq) {
+  return (((uint32_t)freq * 1353245u) + (1u << 16)) >> 17;
+}
 
 // ============================================================================
 // Register Access
@@ -393,30 +393,30 @@ void RF_SetXtal(uint8_t mode) {
 // Filter Management
 // ============================================================================
 
-/* REG_33 (BK4829 datasheet): бит n = значение GPIO n (1 = high),
- * бит 8+n = запрет выхода GPIO n (1 = disabled). Значение сброса 0xFF00,
- * т.е. по умолчанию все выходы GPIO выключены. */
+/* REG_33 (BK4829 datasheet): bit n = significance GPIO n (1 = high),
+ * bit 8+n = ban GPIO n (1 = disabled). Value of discharge 0xFF00,
+ * t.her. default GPIO switched off. */
 #define BK_GPIO_VAL(n) (1U << (n))
 #define BK_GPIO_DIS(n) (1U << (8 + (n)))
-#define BK_GPIO_BASE 0x8000U /* бит 15 как в дефолте, выходы разрешены */
+#define BK_GPIO_BASE 0x8000U /* bit 15 default, exits allowed */
 
-/* У двух чипов разные внешние ключи диапазонов (CS0 = первый, CS1 = второй):
+/* Two chips have different foreign key ranges (CS0 = first, CS1 = second):
  *   RX0: GPIO0 430_RF1, GPIO1 5T_EN, GPIO2 5R_EN, GPIO3 RF_5UC,
  *        GPIO4 RF_5VC, GPIO5 150_RF1
  *   RX1: GPIO0 50RC, GPIO1 600RC, GPIO2 RF_30EN, GPIO3 800RC,
  *        GPIO4 SW/MW, GPIO5 150_RF2, GPIO6 430_RF2
- * RF_5VC/RF_5UC включают питания 150RXV/430RXV, 5R_EN — общую шину RXV,
- * 150_RF1/2 и 430_RF1/2 — PIN-диоды на входы RF_IN1/RF_IN2. */
+ * RF_5VC/RF_5UC feeding 150RXV/430RXV, 5R_EN — joint-tyre RXV,
+ * 150_RF1/2 and 430_RF1/2 — PIN-diodes RF_IN1/RF_IN2. */
 static uint16_t BK4819_BandGpioState(Filter filter) {
   uint16_t bits = BK_GPIO_BASE;
   if (gCurrentReceiver == 0) {
-    bits |= BK_GPIO_DIS(6); /* GPIO6 на первом чипе не используется */
-    bits |= BK_GPIO_VAL(2); /* 5R_EN: питание тракта RX */
+    bits |= BK_GPIO_DIS(6); /* GPIO6 not used on the first chip */
+    bits |= BK_GPIO_VAL(2); /* 5R_EN: feeding RX */
     if (filter == FILTER_VHF) {
       bits |= BK_GPIO_VAL(5) | BK_GPIO_VAL(4); /* 150_RF1 + RF_5VC */
     } else if (filter == FILTER_UHF) {
-      /* Для 430 нужны оба питания: RF_5UC (430RXV) и RF_5VC (общая часть).
-         Проверено на железе: без RF_5VC UHF не принимает. */
+      /* For 430 need both: RF_5UC (430RXV) and RF_5VC (common).
+         Tested on iron.: without RF_5VC UHF accept. */
       bits |= BK_GPIO_VAL(0) | BK_GPIO_VAL(3) | BK_GPIO_VAL(4);
     }
   } else {
@@ -436,25 +436,24 @@ inline void BK4819_SelectFilterEx(Filter filter) {
   }
   gSelectedFilter[r] = filter;
 
-  /* Пересобираем целиком: старый 0x9000 включал bit12 (запрет GPIO4),
-   * поэтому маскировать только младшие 7 бит нельзя. */
+  /* We're reassembling the whole thing.: old 0x9000 included bit12 (prohibition GPIO4),
+   * Therefore, mask only the younger ones. 7 batter. */
   gGpioOutState[r] = BK4819_BandGpioState(filter);
   BK4819_WriteRegister(BK4819_REG_33, gGpioOutState[r]);
 }
 
 inline void BK4819_SelectFilter(uint32_t frequency) {
-  Filter filter =
-      (frequency < SETTINGS_GetFilterBound()) ? FILTER_VHF : FILTER_UHF;
+  Filter filter = (frequency < VHF_UHF_BOUND1) ? FILTER_VHF : FILTER_UHF;
 
   BK4819_SelectFilterEx(filter);
 }
 
-/* Прямая установка значений GPIO0..6 в REG_33 (для перебора вариантов).
- * Бит n = высокий уровень GPIO n; нужные выходы включаются автоматически. */
+/* Direct setting of values GPIO0..6 into REG_33 (pick-up).
+ * Bit n = high-level GPIO n; required outputs are automatically activated. */
 void BK4819_SetBandGpio(uint16_t value_bits) {
   uint16_t reg = BK_GPIO_BASE;
   if (gCurrentReceiver == 0) {
-    reg |= BK_GPIO_DIS(6); /* GPIO6 на первом чипе не используется */
+    reg |= BK_GPIO_DIS(6); /* GPIO6 not used on the first chip */
   }
   gGpioOutState[gCurrentReceiver] = reg | (value_bits & 0x7Fu);
   BK4819_WriteRegister(BK4819_REG_33, gGpioOutState[gCurrentReceiver]);
@@ -469,7 +468,7 @@ void BK4819_SetFilterBandwidth(BK4819_FilterBandwidth_t bw) {
   static const uint8_t af[] = {1, 2, 0, 3, 0, 0, 7, 6, 5, 4};
   static const uint8_t bs[] = {1, 1, 0, 0, 2, 2, 2, 2, 2, 2};
 
-  /* AM/узкие фильтры: bit2 = аудо-буст (как в k1-fw). */
+  /* AM/narrow filter: bit2 = oudo-bush (like k1-fw). */
   const uint16_t boost = (bw < BK4819_FILTER_BW_12k) ? 1u : 0u;
   const uint16_t value = //
       (0u << 15)         //
@@ -523,8 +522,8 @@ void BK4819_TuneTo(uint32_t freq, bool precise) {
     BK4819_WriteRegister(BK4819_REG_30,
                          reg & ~(BK4819_REG_30_ENABLE_VCO_CALIB));
   }
-  /* Пауза на стабилизацию VCO (даташит, 300 мкс). Без неё PLL не успевает
-   * устояться и счётчик частоты/скачок AFC уводит измерение (как в k1-fw). */
+  /* Pause for stabilization VCO (datasheet, 300 us). Without her. PLL fails
+   * settle down/leap AFC divert (like k1-fw). */
   __udelay(300);
   BK4819_WriteRegister(BK4819_REG_30, reg);
 }
@@ -634,13 +633,13 @@ void BK4819_SetModulation(ModulationType type) {
 
   if (type == MOD_FM) {
     // Karina mod
-    BK4819_WriteRegister(0x28, 1536);  // 0x0600 - noise gate для FM
-    BK4819_WriteRegister(0x2C, 26210); // 0x6662 - emph/tx gain для FM
-    // reg4A уже записан выше через (reg4A & ~0b111111) | 46,
-    // читаем его снова чтобы применить FM-специфичную маску ~127U
+    BK4819_WriteRegister(0x28, 1536);  // 0x0600 - noise gate for FM
+    BK4819_WriteRegister(0x2C, 26210); // 0x6662 - emph/tx gain for FM
+    // reg4A already written down above (reg4A & ~0b111111) | 46,
+    // Read it again to apply it FM-mask-specific ~127U
   } else {
-    BK4819_WriteRegister(0x28, 0x0B40); // восстановить дефолт
-    BK4819_WriteRegister(0x2C, 0x1822); // восстановить дефолт
+    BK4819_WriteRegister(0x28, 0x0B40); // default
+    BK4819_WriteRegister(0x2C, 0x1822); // default
   }
   gLastModulation[gCurrentReceiver] = type;
 }
@@ -1363,11 +1362,11 @@ void BK4819_SetScanFrequency(uint32_t Frequency) {
           BK4819_REG_51_AUTO_CDCSS_BW_DISABLE |
           BK4819_REG_51_AUTO_CTCSS_BW_DISABLE);
 
-  // Калибровка VCO после установки частоты (как в BK4819_TuneTo)
+  // Sizing VCO post-frequency (like BK4819_TuneTo)
   uint16_t reg30 = BK4819_ReadRegister(BK4819_REG_30);
-  BK4819_WriteRegister(BK4819_REG_30, 0x200); // Включаем VCO калибровку
+  BK4819_WriteRegister(BK4819_REG_30, 0x200); // Turn it on. VCO calibration
   __udelay(300);                              // VCO stabilize time
-  BK4819_WriteRegister(BK4819_REG_30, reg30); // Восстанавливаем регистр
+  BK4819_WriteRegister(BK4819_REG_30, reg30); // Restoring the register
 
   BK4819_RX_TurnOn();
 }
@@ -1509,8 +1508,8 @@ void BK4819_Init(void) {
   BK4819_WriteRegister(BK4819_REG_46, 0x600A);
   BK4819_WriteRegister(0x4A, 0x5430);
 
-  /* Все GPIO-выходы выключены (значение сброса REG_33); ключи диапазонов
-     включает BK4819_SelectFilterEx. */
+  /* All GPIO-exits off (discharge REG_33); range-key
+     include BK4819_SelectFilterEx. */
   gGpioOutState[gCurrentReceiver] = 0xFF00;
 
   BK4819_WriteRegister(BK4819_REG_33, gGpioOutState[gCurrentReceiver]);
@@ -1537,12 +1536,12 @@ void BK4819_SelectReceiver(uint8_t i) {
   if (i > 1u)
     return;
   gCurrentReceiver = i;
-  /* Кэши у каждого чипа свои и сохраняются между переключениями. */
+  /* Each chip has its own cache and is stored between switches.. */
   SPI_Bk4819Deselect();
   SPI_Bk4819Select(i);
 }
 
-/* Полная инициализация выбранного чипа (у Init guard на один приёмник). */
+/* Complete initialization of the selected chip (at Init guard single receiver). */
 void BK4819_InitReceiver(uint8_t i) {
   BK4819_SelectReceiver(i);
   isInitialized = false;

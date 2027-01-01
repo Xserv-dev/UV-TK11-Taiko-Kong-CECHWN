@@ -13,7 +13,7 @@
 #include "misc.h"
 #include "radio.h"
 
-/* ── Константы ───────────────────────────────────────────────────────────── */
+/* ── constants ───────────────────────────────────────────────────────────── */
 
 #define ANALYSER_F10_MAX (1300u * MHZ)
 #define DEFAULT_RANGE_START 43307500u
@@ -28,16 +28,16 @@
 #define GATE_POLL_MS 300
 #define RENDER_MIN_MS 60
 
-/* dBm-границы шкалы */
+/* dBm-scale */
 #define DBM_MIN_LO -140
 #define DBM_MIN_HI 9
 #define DBM_MAX_LO -139
 #define DBM_MAX_HI 10
 
-/* Раскладка */
+/* Layout */
 #define SPLIT_GAP 4
 #define SPECTRUM_H_FULL 44
-#define SPECTRUM_H_SPLIT 24 /* под peaks/listen/RSSI bar */
+#define SPECTRUM_H_SPLIT 24 /* below peaks/listen/RSSI bar */
 
 #define RANGE_STACK_DEPTH 8
 #define LCD_XCENTER (LCD_WIDTH / 2)
@@ -45,7 +45,7 @@
 static const uint32_t POW10[] = {1,      10,      100,     1000,
                                  10000,  100000,  1000000, 10000000};
 
-/* ── Состояние ───────────────────────────────────────────────────────────── */
+/* ── Status. ───────────────────────────────────────────────────────────── */
 
 static bool s_inited;
 static bool s_active;
@@ -58,30 +58,30 @@ static uint32_t s_scanF;
 static Measurement s_msm;
 static uint32_t s_cursorRangeTimeout;
 
-/* Приёмники: 0 = A/RX0 (свип), 1 = B/RX1 (прослушивание).
- * В КВ-режиме оба индекса — 0: RX0 принимает ПЧ, RX1 гетеродин в TX. */
+/* Receivers.: 0 = A/RX0 (swipe), 1 = B/RX1 (listening).
+ * In HF-index — 0: RX0 accept IF, RX1 heterodyne TX. */
 static uint8_t s_scan_rx;
 static uint8_t s_listen_rx;
 static bool s_hfMode;
-static bool s_listening;   /* есть цель прослушивания (авто или курсор) */
-static bool s_audioOpen;   /* AF-тракт второго приёмника реально открыт */
+static bool s_listening;   /* is the purpose of the audition (cursor) */
+static bool s_audioOpen;   /* AF-The second receiver is actually open. */
 static uint32_t s_listenF;
 static uint16_t s_listenRssi;
 static bool s_resume_audio;
 
-/* Ручной режим: курсор двигает второй приёмник, первый продолжает свип. */
+/* Manual mode: cursor moves second receiver, first. */
 static bool s_cursorListen;
 static bool s_cursorVerifying;
 static uint8_t s_cursorRepeats;
 static uint32_t s_cursorVerifyAt;
 static uint32_t s_cursorF;
 
-/* Периодический гейт второго приёмника по noise/glitch — чтобы не слышать
- * «шр-шр» на шумовой частоте. */
+/* Periodic gate of the second receiver noise/glitch — hear out
+ * «scar-scar» noise-frequency. */
 static uint32_t s_gatePollAt;
 static uint8_t s_gateBad;
 
-/* Подтверждение кандидата на втором приёмнике: свип не останавливается. */
+/* Confirmation of candidate on second receiver: swipe doesn't stop. */
 static bool s_verifying;
 static uint32_t s_verifyF;
 static uint32_t s_verifyAt;
@@ -92,11 +92,11 @@ static uint32_t s_verifyPrevF;
 static Vfo s_saved[2];
 static uint8_t s_saved_active;
 
-/* Неблокирующее ожидание settle при delay > DELAY_BLOCKING_MAX_US */
+/* Unblocking waiting settle upon delay > DELAY_BLOCKING_MAX_US */
 static uint32_t s_scanWaitUntil;
 static bool s_scanAwaitingSettle;
 
-/* Маркеры A/B: auto = копируются с пиков, manual = зафиксированы. */
+/* Markers A/B: auto = ripple, manual = recorded. */
 typedef struct {
   uint32_t f;
   bool manual;
@@ -105,7 +105,7 @@ typedef struct {
 static Marker s_markerA;
 static Marker s_markerB;
 
-/* Тюнер шумодава */
+/* Tuner noisemaker */
 static SQL s_sq;
 static bool s_showSqTuner;
 static uint8_t s_lastSquelchLevel = 0xFF;
@@ -118,7 +118,7 @@ typedef enum {
 
 static SqEditParam s_sqEditParam = SQ_EDIT_RSSI;
 
-/* Отображаемый параметр спектра (KEY_0 при открытом оверлее) */
+/* Displayed spectrum parameter (KEY_0 open-over) */
 typedef enum {
   SPAR_RSSI,
   SPAR_NOISE,
@@ -142,22 +142,22 @@ static SpecParam s_specParam = SPAR_RSSI;
 static uint16_t s_specValue;
 static uint16_t s_specLine = 64;
 
-/* dBm-тюнер */
+/* dBm-tuner */
 static bool s_showDbmTuner;
 static bool s_preciseMode;
 static bool s_autoLevelMode;
 static uint32_t s_key6PendingSingle;
 
-/* Режимы анализатора */
+/* Analyzer modes */
 typedef enum {
-  MODE_SCAN, /* спектр + прослушивание вторым приёмником */
+  MODE_SCAN, /* spectrum + listening */
   MODE_PEAKS,
   MODE_COUNT,
 } AnalyserMode;
 
 static AnalyserMode s_mode = MODE_SCAN;
 
-/* Top-N пиков в режиме PEAKS */
+/* Top-N peak PEAKS */
 #define PEAKS_N 3
 #define PEAKS_MIN_GAP 8
 
@@ -169,7 +169,7 @@ typedef struct {
 static PeakEntry s_peaks[PEAKS_N];
 static uint8_t s_peaksFound;
 
-/* Ввод частоты (диапазон / маркер) */
+/* Frequency input (range / marker) */
 typedef enum {
   IN_NONE,
   IN_RANGE_START,
@@ -184,11 +184,11 @@ static uint8_t s_ifrac;
 static bool s_idot;
 static uint32_t s_newStart;
 
-/* Троттлинг отрисовки */
+/* Trottling drawings */
 static bool s_dirty;
 static uint32_t s_renderAt;
 
-/* ── Утилиты ─────────────────────────────────────────────────────────────── */
+/* ── Utilities. ─────────────────────────────────────────────────────────────── */
 
 static void mark_dirty(bool immediate) {
   s_dirty = true;
@@ -200,7 +200,7 @@ static int16_t clamp_i16(int16_t v, int16_t lo, int16_t hi) {
   return v < lo ? lo : (v > hi ? hi : v);
 }
 
-/* Задержка между точками. */
+/* Delay between points. */
 static uint32_t adjust_delay(int32_t inc) {
   uint32_t step;
   if (s_delay < 3000)
@@ -225,16 +225,16 @@ static void set_delay_us(uint32_t d) {
   mark_dirty(false);
 }
 
-/* glitch зашкаливает при precise + delay < 25 мс */
+/* glitch pitch off precise + delay < 25 ms */
 static bool glitch_disabled(void) {
   return s_preciseMode && s_delay < 25000;
 }
 
-/* ── Шумодав ─────────────────────────────────────────────────────────────── */
+/* ── Noisemaker ─────────────────────────────────────────────────────────────── */
 
 static void sq_apply_level(uint8_t level) {
-  /* Уровень 0 в GetSql — «всегда открыт»; анализатору это не подходит:
-   * тракт перестраивался бы как на сигнале в каждой точке. */
+  /* Level. 0 into GetSql — «always»; It doesn't fit the analyzer.:
+   * The path would be rearranged as on a signal at each point.. */
   if (level == 0)
     level = 1;
   if (level > 10)
@@ -252,7 +252,7 @@ static void apply_squelch_preset(void) {
   sq_apply_level(level);
 }
 
-/* ── Диапазон ────────────────────────────────────────────────────────────── */
+/* ── Range. ────────────────────────────────────────────────────────────── */
 
 static SpectrumRange *range_peek(void) { return &s_stack[s_stack_top]; }
 
@@ -319,8 +319,8 @@ static void set_range(uint32_t fs, uint32_t fe) {
   mark_dirty(true);
 }
 
-/* Центрировать обзор на частоте активного VFO (при старте с другого
- * диапазона/режима, чтобы не остался старый обзор). */
+/* Focus on the frequency of active VFO (starting from another
+ * range/regime, Do not leave the old review). */
 static void range_center_on_vfo(void) {
   s_range.step = gVfo[gActiveVfo].step;
   uint32_t w = RADIO_StepF10At(s_range.step);
@@ -355,7 +355,7 @@ static bool range_valid(uint32_t fs, uint32_t fe) {
   return fs < fe && fe <= ANALYSER_F10_MAX && (fe - fs) >= 2u;
 }
 
-/* ── Пики / маркеры ──────────────────────────────────────────────────────── */
+/* ── Peaks / marker ──────────────────────────────────────────────────────── */
 
 static void update_peaks(void) {
   s_peaksFound = 0;
@@ -407,7 +407,7 @@ static void cycle_mode(void) {
   TOAST_Push(s_mode == MODE_PEAKS ? "PEAKS" : "SCAN");
 }
 
-/* ── Параметр спектра ────────────────────────────────────────────────────── */
+/* ── Spectrum parameter ────────────────────────────────────────────────────── */
 
 static uint16_t read_spec_param(void) {
   switch (s_specParam) {
@@ -468,7 +468,7 @@ static void cycle_spec_param(void) {
   mark_dirty(true);
 }
 
-/* ── dBm-границы ─────────────────────────────────────────────────────────── */
+/* ── dBm-borderline ─────────────────────────────────────────────────────────── */
 
 static void apply_dbm_bounds(int16_t newMin, int16_t newMax, bool maxChanged) {
   newMin = clamp_i16(newMin, DBM_MIN_LO, DBM_MIN_HI);
@@ -484,7 +484,7 @@ static void apply_dbm_bounds(int16_t newMin, int16_t newMax, bool maxChanged) {
   mark_dirty(true);
 }
 
-/* ── Приёмники ───────────────────────────────────────────────────────────── */
+/* ── Receivers. ───────────────────────────────────────────────────────────── */
 
 static void tune_listener(uint32_t f) {
   if (s_hfMode)
@@ -517,7 +517,7 @@ static void audio_on(void) {
   s_audioOpen = true;
 }
 
-/* Гасим AF свипующего тракта на время перестройки. В КВ это RX0/ПЧ. */
+/* gassim AF visor. In HF it RX0/IF. */
 static void scan_audio_off(void) {
   if (s_hfMode) {
     RADIO_HfSetAudio(false);
@@ -548,8 +548,8 @@ static void listen_at(uint32_t f) {
   mark_dirty(true);
 }
 
-/* Начать подтверждение кандидата вторым приёмником. Audio на время проверки
- * глушим; свипующий тракт продолжает перебор. */
+/* Begin confirmation of the candidate by the second receiver. Audio check-in
+ * silenced; visor. */
 static void start_verify(uint32_t f) {
   s_verifyPrevListen = s_listening;
   s_verifyPrevF = s_listenF;
@@ -610,7 +610,7 @@ static bool listener_sample(uint16_t *rssi) {
   return (noise <= s_sq.no) && (glitch_disabled() || glitch <= s_sq.go);
 }
 
-/* Периодический гейт второго приёмника по noise/glitch. */
+/* Periodic gate of the second receiver noise/glitch. */
 static void listener_gate(void) {
   if (s_verifying)
     return;
@@ -619,9 +619,9 @@ static void listener_gate(void) {
 
   uint32_t now = systick_ms();
 
-  /* Ручной курсор — это monitor: шумодав второго тракта всегда открыт.
-   * Ждём только короткую паузу после перестройки, чтобы не слышать
-   * переходный «ш-ш» при движении стрелки. */
+  /* Hand cursor — it monitor: The second track is always open..
+   * We are only waiting for a short pause after the reconstruction., hear out
+   * transitional «?-?» pointer. */
   if (s_cursorListen) {
     if (s_cursorVerifying) {
       if ((int32_t)(now - s_cursorVerifyAt) < 0)
@@ -641,7 +641,7 @@ static void listener_gate(void) {
     return;
   }
 
-  /* КВ: второго тракта нет, поэтому удержанную точку просто слушаем. */
+  /* HF: No second path., So we're just listening.. */
   if (s_hfMode) {
     if ((int32_t)(now - s_gatePollAt) >= 0) {
       s_gatePollAt = now + GATE_POLL_MS;
@@ -653,7 +653,7 @@ static void listener_gate(void) {
     return;
   }
 
-  /* Авто-режим: звук держим только на подтверждённой чистой частоте. */
+  /* Automobile-regime: Keep the sound only at the confirmed pure frequency. */
   if ((int32_t)(now - s_gatePollAt) < 0)
     return;
   s_gatePollAt = now + GATE_POLL_MS;
@@ -743,7 +743,7 @@ static void lock_to_peak(void) {
   listen_at(f);
 }
 
-/* ── Измерение / свип ────────────────────────────────────────────────────── */
+/* ── Measurement / swipe ────────────────────────────────────────────────────── */
 
 static void measure(void) {
   BK4819_SelectReceiver(s_scan_rx);
@@ -752,9 +752,9 @@ static void measure(void) {
   s_msm.noise = BK4819_GetNoise();
   s_msm.glitch = glitch_disabled() ? 0 : BK4819_GetGlitch();
 
-  /* Кандидат определяем только по RSSI: noise/glitch сразу после
-   * перестройки ещё не устоялись. Их проверяет второй приёмник (verify_tick)
-   * уже на выбранной частоте, пока свип продолжается. */
+  /* Candidate is determined only by RSSI: noise/glitch immediately
+   * Restructuring is not yet settled. They're being checked by the second receiver. (verify_tick)
+   * already on the chosen frequency, while the swipe continues. */
   s_msm.open = (s_msm.rssi >= s_sq.ro);
 
   s_specValue = (s_specParam == SPAR_RSSI) ? s_msm.rssi : read_spec_param();
@@ -783,8 +783,8 @@ static void add_scan_point(void) {
   }
 }
 
-/* КВ: свип и прослушивание — один тракт (RX0/ПЧ), поэтому на время
- * прослушивания или ручного курсора свип стоит. */
+/* HF: swipe — path (RX0/IF), so
+ * listening or hand cursor swipe is worth. */
 static void update_scan_hf(void) {
   if (s_listening || s_cursorListen)
     return;
@@ -832,8 +832,8 @@ static void update_scan(void) {
   uint32_t measuredF = s_scanF;
   measure();
 
-  /* Кандидат — второй приёмник подтверждает noise/glitch, свип не
-   * останавливается. */
+  /* Candidate — second receiver confirms noise/glitch, swipe
+   * stop. */
   uint32_t stepF = RADIO_StepF10At(s_range.step);
   uint32_t tol = stepF / 2u;
   bool nearListen = s_listening && s_audioOpen &&
@@ -845,7 +845,7 @@ static void update_scan(void) {
   add_scan_point();
 }
 
-/* ── Ввод частоты ────────────────────────────────────────────────────────── */
+/* ── Frequency input ────────────────────────────────────────────────────────── */
 
 static void input_reset(void) {
   s_ilen = 0;
@@ -1001,7 +1001,7 @@ static void input_key(KEY_Code_t key, KEY_State_t event) {
   mark_dirty(true);
 }
 
-/* ── Клавиши оверлеев ────────────────────────────────────────────────────── */
+/* ── Overlay keys ────────────────────────────────────────────────────── */
 
 static bool dbm_tuner_key(KEY_Code_t key) {
   int16_t dbMin = ANALYSERMENU_GetDbmMin();
@@ -1084,7 +1084,7 @@ static bool sq_tuner_key(KEY_Code_t key) {
   }
 }
 
-/* ── Клавиши основного экрана ────────────────────────────────────────────── */
+/* ── Main screen keys ────────────────────────────────────────────── */
 
 static void pan_range_steps(int32_t steps) {
   if (!steps)
@@ -1131,7 +1131,7 @@ static void pan_range_steps(int32_t steps) {
   mark_dirty(true);
 }
 
-/* Один шаг стрелки. mult — ускорение при удержании. */
+/* One step of the arrow. mult — retention. */
 static void cursor_step(int8_t dir, uint8_t mult) {
   uint32_t step = RADIO_StepF10At(s_range.step);
   if (!step)
@@ -1256,8 +1256,8 @@ bool ANALYSER_Start(void) {
 
   init_once();
 
-  /* Старт с другой частоты/диапазона — центруемся на активном VFO, чтобы
-   * не остался старый обзор. */
+  /* Start from another frequency/range — center on the active VFO, if
+   * There is no old review.. */
   if (gVfo[gActiveVfo].f10 < s_range.start ||
       gVfo[gActiveVfo].f10 >= s_range.end)
     range_center_on_vfo();
@@ -1268,12 +1268,12 @@ bool ANALYSER_Start(void) {
 
   s_hfMode = hf;
   if (hf) {
-    /* RX0 — приёмник ПЧ, RX1 — гетеродин в TX; слушаем тем же RX0. */
+    /* RX0 — receiver IF, RX1 — heterodyne TX; We listen the same way. RX0. */
     s_scan_rx = 0;
     s_listen_rx = 0;
   } else {
-    /* Свип — тем же трактом, что активный VFO: автофильтр переднего плана
-     * выбирается по тем же правилам, что в VFO. Второй тракт слушает. */
+    /* swipe — similarly, active VFO: foreground filter
+     * chosen by the same rules, what VFO. Second tract listens.. */
     s_scan_rx = gActiveVfo ? 1u : 0u;
     s_listen_rx = (uint8_t)(1u - s_scan_rx);
   }
@@ -1294,14 +1294,14 @@ bool ANALYSER_Start(void) {
   s_msm.f = s_range.start;
 
   if (hf) {
-    /* Апконвертер уже включён активным VFO: только перестраиваем LO на
-     * начало обзора и глушим звук. */
+    /* Upconverter is already active. VFO: remodelable LO on
+     * start-up. */
     RADIO_ForceReceiver(0, true);
     RADIO_ForceReceiver(1, true);
     RADIO_HfTune(s_scanF);
     scan_audio_off();
   } else {
-    /* Оба тракта — в приём, FM/7k, без звука; выходим из RDA/КВ. */
+    /* Both paths — reception, FM/7k, soundless; get out RDA/HF. */
     RADIO_ScanPrepare();
     RADIO_ForceReceiver(s_scan_rx, true);
     RADIO_ForceReceiver(s_listen_rx, true);
@@ -1317,13 +1317,13 @@ bool ANALYSER_Start(void) {
 
     RADIO_VfoTune(s_scan_rx, s_scanF);
 
-    /* AFC выключаем на время анализа: иначе петля подтягивает PLL к соседней
-     * сильной несущей и «смазывает» спектр. RADIO_Apply при выходе вернёт
-     * состояние (apply_rx заново вызывает SetModulation). */
+    /* AFC turn off: loosen PLL neighborly
+     * strong-bearing «lubricate» spectrum. RADIO_Apply will return
+     * condition (apply_rx reinstate SetModulation). */
     BK4819_SelectReceiver(s_scan_rx);
     BK4819_SetAFC(0);
 
-    /* Второй приёмник: FM/12k, пока беззвучно; включим AF при находке. */
+    /* Second receiver: FM/12k, silently; plug in AF find. */
     BK4819_SelectReceiver(s_listen_rx);
     BK4819_SetAFC(0);
     BK4819_SetModulation(MOD_FM);
@@ -1332,9 +1332,9 @@ bool ANALYSER_Start(void) {
     BK4819_SetAF(BK4819_AF_MUTE);
     RADIO_VfoTune(s_listen_rx, s_range.start);
 
-    /* Жёстко гасим AF обоих трактов: у свипующего чипа DAC выключаем совсем,
-     * чтобы не слышать «ш-ш» от перестройки; у второго DAC включится только
-     * когда гейт подтвердит частоту. */
+    /* Strictly gashim AF two-way: wiggle-chip DAC turn off,
+     * hear out «?-?» retrofit; second DAC switch on
+     * when the gate confirms the frequency. */
     scan_audio_off();
     audio_hw_off();
   }
@@ -1389,7 +1389,7 @@ void ANALYSER_Stop(void) {
 
 bool ANALYSER_IsActive(void) { return s_active; }
 
-/* ── Клавиши ─────────────────────────────────────────────────────────────── */
+/* ── Keyboards ─────────────────────────────────────────────────────────────── */
 
 void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
   if (!s_active)
@@ -1405,7 +1405,7 @@ void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
       return;
   }
 
-  /* KEY_0 long — меню регистров/настроек анализатора. */
+  /* KEY_0 long — register-room/analyzer settings. */
   if (event == KEY_EVENT_HOLD && key == KEY_0) {
     ANALYSERMENU_Toggle();
     UI_RequestRedraw();
@@ -1424,8 +1424,8 @@ void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
   if (s_showSqTuner && cont && sq_tuner_key(key))
     return;
 
-  /* Короткая * в анализаторе — loot. Открываем по нажатию, чтобы отпускание
-   * долгой *, которой сюда вошли из VFO, не открывало loot поверх спектра. */
+  /* Short. * analyzer — loot. Open by press., let go
+   * long *, came in VFO, left out loot cross-spectrum. */
   if (event == KEY_EVENT_PRESS && key == KEY_STAR) {
     if (s_verifying) {
       s_verifying = false;
@@ -1462,7 +1462,7 @@ void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
       return;
     }
 
-    if (key == KEY_AB) { /* A/B — тюнер шумодава (как KEY_F в k1-fw) */
+    if (key == KEY_AB) { /* A/B — tuner (how KEY_F into k1-fw) */
       s_showSqTuner = !s_showSqTuner;
       if (s_showSqTuner) {
         s_showDbmTuner = false;
@@ -1500,7 +1500,7 @@ void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
       return;
     }
 
-    if (key == KEY_4) { /* вкл/выкл ручное прослушивание курсором */
+    if (key == KEY_4) { /* plug-in/off manual cursor listening */
       toggle_cursor_listen();
       return;
     }
@@ -1524,7 +1524,7 @@ void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
       mark_dirty(true);
       return;
     }
-    if (key == KEY_4) { /* прослушать пик */
+    if (key == KEY_4) { /* stream */
       lock_to_peak();
       return;
     }
@@ -1572,7 +1572,7 @@ void ANALYSER_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Непрерывные/одиночные действия. */
+  /* Continuous/single-action. */
   if (event == KEY_EVENT_PRESS || event == KEY_EVENT_REPEAT) {
     switch (key) {
     case KEY_1:
@@ -1612,8 +1612,8 @@ void ANALYSER_Update(void) {
   if (s_resume_audio) {
     s_resume_audio = false;
     if (s_listening) {
-      /* После loot radio_apply мог переоткрыть/заглушить тракты: снова
-       * глушим и даём гейту решить, открывать ли звук. */
+      /* After loot radio_apply could have reopened/plug out: again
+       * Let the gate decide., sound out. */
       scan_audio_off();
       s_audioOpen = false;
       s_gateBad = 0;
@@ -1621,7 +1621,7 @@ void ANALYSER_Update(void) {
     }
   }
 
-  /* Одиночный тап KEY_6 → переход на пик, если второй тап не пришёл. */
+  /* Single tap KEY_6 → peak, if the second tap didn't come. */
   if (s_key6PendingSingle) {
     uint32_t now = systick_ms();
     if ((uint32_t)(now - s_key6PendingSingle) >= KEY6_DOUBLE_TAP_MS) {
@@ -1642,7 +1642,7 @@ void ANALYSER_Update(void) {
   }
 }
 
-/* ── Отрисовка ───────────────────────────────────────────────────────────── */
+/* ── Painting ───────────────────────────────────────────────────────────── */
 
 static void print_freq_khz(uint8_t x, uint8_t y, TextPos pos, uint32_t f) {
   PrintSmallEx(x, y, pos, C_FILL, "%u.%03u", f / MHZ, (f / 100u) % 1000u);
@@ -1821,7 +1821,7 @@ void ANALYSER_Render(void) {
   UI_ClearStatus();
   UI_ClearScreen();
 
-  /* Верхняя строка: режим, приёмник, шаг. */
+  /* Top line: regime, receiver, step. */
   PrintSmallEx(0, 6, POS_L, C_FILL, "%s A>B", mode_str());
   PrintSmallEx(LCD_WIDTH - 1, 6, POS_R, C_FILL, "%s",
                RADIO_StepName(s_range.step));
@@ -1845,7 +1845,7 @@ void ANALYSER_Render(void) {
 
   render_bottom_freq();
 
-  /* Режим / оверлей / задержка / параметр — поверх графика. */
+  /* Regime. / overlay / delay / parameter — chart-top. */
   uint8_t sx = 0;
   PrintSmallEx(sx, 12, POS_L, C_FILL, "%s", mode_str());
   sx += 14;

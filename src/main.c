@@ -1,5 +1,4 @@
 #include "app/analyser.h"
-#include "app/aprs_rx.h"
 #include "app/console.h"
 #include "app/backlight.h"
 #include "app/fc.h"
@@ -11,7 +10,6 @@
 #include "app/save.h"
 #include "app/scan.h"
 #include "app/settings.h"
-#include "app/sstv_rx.h"
 #include "app/test.h"
 #include "app/torch.h"
 #include "app/vfo.h"
@@ -37,11 +35,11 @@
 #define RSSI_PERIOD_MS 500
 #define CAL_ADDR 0x090000u
 #define CAL_LEN 0x11000u
-/* Матрица сканируется только пока клавиша нажата; 40 мкс = ~25 кГц,
- * гармоники выше звука. В покое скана нет вообще — ядро спит в WFI. */
+/* The matrix is scanned only while the key is pressed.; 40 us = ~25 kHz,
+ * harmonica. There's no scan at all. — nucleus WFI. */
 #define SCAN_PERIOD_US 40u
-/* B9/B8 (I2C RDA) в покое высокие; раз в 10 мс коротко опускаем их, чтобы
- * поймать клавиши этих столбцов (MENU/LEFT/1/2/...). */
+/* B9/B8 (I2C RDA) lofty; once 10 ms drop them short, if
+ * pinch (MENU/LEFT/1/2/...). */
 #define IDLE_POLL_MS 10u
 
 static bool g_ui_dirty;
@@ -53,8 +51,8 @@ static bool g_scan_timer_on;
 
 void UI_RequestRedraw(void) { g_ui_dirty = true; }
 
-/* Дамп калибровки (0x090000..0x0A0FFF) сырым потоком в отладочный UART.
- * Запуск: удерживать `*` при включении. Принимать: stty -F /dev/ttyUSB0
+/* Calibration dump (0x090000..0x0A0FFF) debugging UART.
+ * Launch: retain `*` switch-on. Accept: stty -F /dev/ttyUSB0
  * 115200 raw -echo; cat /dev/ttyUSB0 > cal.bin */
 static void cal_dump(void) {
   static uint8_t buf[256];
@@ -81,10 +79,6 @@ static void on_key(KEY_Code_t key, KEY_State_t event) {
     BL_Activity();
   if (TEST_Active())
     TEST_HandleKey(key, event);
-  else if (SSTV_RX_Active())
-    SSTV_RX_HandleKey(key, event);
-  else if (APRS_RX_Active())
-    APRS_RX_HandleKey(key, event);
   else if (HFSCAN_IsActive())
     HFSCAN_HandleKey(key, event);
   else if (LOOT_IsActive())
@@ -127,47 +121,22 @@ static void scan_timer_stop(void) {
   g_scan_due = false;
 }
 
-static void show_power_on_message(void) {
-  SettingsPowerOnMessage mode = SETTINGS_PowerOnMessageGet();
-  if (mode == SETTINGS_PONMSG_NONE)
-    return;
-
-  bool show_logo =
-      mode == SETTINGS_PONMSG_LOGO || mode == SETTINGS_PONMSG_ALL;
-  bool show_voltage =
-      mode == SETTINGS_PONMSG_VOLTAGE || mode == SETTINGS_PONMSG_ALL;
-
-  UI_ClearStatus();
-  UI_ClearScreen();
-  if (show_logo) {
-    PrintMediumEx(LCD_WIDTH / 2u, 24, POS_C, C_FILL, "CECHWN");
-    PrintSmallEx(LCD_WIDTH / 2u, 35, POS_C, C_FILL, "TK11 FIRMWARE");
-  }
-  if (show_voltage)
-    PrintMediumEx(LCD_WIDTH / 2u, show_logo ? 53 : 39, POS_C, C_FILL,
-                  "%u.%02uV",
-                  (unsigned)(gBatteryVoltage / 100u),
-                  (unsigned)(gBatteryVoltage % 100u));
-  ST7565_Blit();
-  delay_ms(1200);
-}
-
 void BUART_Handler(void) {
   BuartIOctl(UART_IOCTL_RXINT_CLR, 0);
   BuartIOctl(UART_IOCTL_TXINT_CLR, 0);
   BuartIOctl(UART_IOCTL_RX_ERR_INT_CLR, 0);
 }
 
-/* SDK __udelay() считает итерации по loops_per_tick, откалиброванному под
- * 96 МГц. При переходе на 48 МГц его нужно уменьшить вдвое, иначе все
- * __udelay (VCO-калибровка, dwell сканера) станут вдвое длиннее. */
+/* SDK __udelay() counts as iterative loops_per_tick, calibrated
+ * 96 MHz. In transition to 48 MHz It needs to be halved., otherwise
+ * __udelay (VCO-calibration, dwell scanner) will be twice as long. */
 extern uint32_t loops_per_tick;
 
 int main(void) {
   WdgDis();
-  /* Ядро/периферия 96 -> 48 МГц: аппаратный делитель системного клока.
-   * Делать до systick/UART/SPI/Timer1, чтобы их тайминги считались уже от
-   * 48 МГц (BuartInit/Timer1Set/SpiMasterInit берут частоту из Clk-API). */
+  /* Core/periphery 96 -> 48 MHz: system-clock divider.
+   * Do until systick/UART/SPI/Timer1, So that their timings are counted from
+   * 48 MHz (BuartInit/Timer1Set/SpiMasterInit frequency Clk-API). */
   if (ClkModuleDivGet() == 1u) {
     ClkModuleDivSet(2u);
     loops_per_tick /= 2u;
@@ -186,33 +155,33 @@ int main(void) {
   ST7565_Init();
   debug_println("[tk11] lcd init ok");
 
-  /* Подсветка (A12) с ШИМ: звать после ST7565_Init (пинмукс SPIM). */
+  /* Backlighting (A12) shimmer: call out ST7565_Init (pinmukse SPIM). */
   BL_Init();
   debug_println("[tk11] backlight init");
 
-  /* Фонарь (GPIOC14) по умолчанию погашен. */
+  /* Lantern (GPIOC14) default. */
   TORCH_Init();
   debug_println("[tk11] torch off");
 
-  /* Зелёный RX_LED (GPIOC13) — индикатор открытого шумодава. */
+  /* Green. RX_LED (GPIOC13) — loudspeaker. */
   RXLED_Init();
 
-  /* AUDIO_PA_EN: GPIO_C11 (pin 48) — включает аудио-усилитель. Стартуем с
-   * выключенным PA: radio.c поднимет его, когда реально есть звук. */
+  /* AUDIO_PA_EN: GPIO_C11 (pin 48) — audio-booster. Starting with
+   * switched off PA: radio.c lift him up, When the sound is real. */
   GpioClrRegBits(GPIO_C_IE, GPIOC11);
   GpioSetRegBits(GPIO_C_OE, GPIOC11);
   GpioClrRegBits(GPIO_C_OUTDS, GPIOC11);
   GpioClrRegBits(GPIO_C_OUT, GPIOC11);
   debug_println("[tk11] audio pa off");
 
-  /* A10/A11 — GPIO outputs для CS0/CS1 BK-чипов */
+  /* A10/A11 — GPIO outputs for CS0/CS1 BK-chip */
   GpioClrRegBits(GPIO_A_IE, GPIOA10 | GPIOA11);
   GpioSetRegBits(GPIO_A_OE, GPIOA10 | GPIOA11);
   GpioSetRegBits(GPIO_A_OUT, GPIOA10 | GPIOA11);
   SPI_Bk4819Init();
   keyboard_init(on_key);
 
-  /* Диагностика: удерживая `*` при включении, снять дамп калибровки. */
+  /* Diagnostics: retain `*` switch-on, drop off. */
   for (uint8_t i = 0; i < 40; i++) {
     delay_ms(1);
     keyboard_tick(systick_ms());
@@ -220,33 +189,32 @@ int main(void) {
   if (keyboard_is_pressed(KEY_STAR))
     cal_dump();
 
-  /* UART RX: после keyboard_init(), иначе A24 останется GPIO. */
+  /* UART RX: later keyboard_init(), otherwise A24 remain GPIO. */
   CONSOLE_Init();
 
-  /* DPLL -> RC48: экономия на PLL. UART пересчитывается внутри (см.
-   * POWER_DpllOff), дальше все модули инициализируются уже на 48 МГц RC. */
+  /* DPLL -> RC48: savings PLL. UART cross-count (centimeter.
+   * POWER_DpllOff), All modules are initialized to 48 MHz RC. */
   if (POWER_DpllOff())
     debug_println("[clk] dpll off, rc48");
   else
     debug_println("[clk] dpll off failed");
 
   RADIO_Init();
-  /* Настройки и VFO из SPI NOR (A/B-сектора в конце flash). */
+  /* Settings and VFO from SPI NOR (A/B-sector flash). */
   SAVE_Init();
   SETTINGS_Init();
-  /* Батарея: калибровка SAR ADC и чтение B25 (после flash-инициализации). */
+  /* Battery: calibration SAR ADC reading B25 (later flash-initialization). */
   BATTERY_Init();
-  /* Ярко на старте, затем притухание по BL time (k1-fw). */
+  /* Bright on the start, subsidence BL time (k1-fw). */
   BL_Activity();
   RADIO_Poll();
   debug_println("[tk11] vfo ready");
-  show_power_on_message();
 
   g_ui_dirty = true;
   uint32_t next_rssi = systick_ms();
   uint32_t next_batt = systick_ms();
-  /* Не 0: абсолютный ноль не гарантирован (ms_ticks — uint32), а сравнение
-   * по (int32_t) разности при большом значении даёт «ещё не время». */
+  /* Not 0: absolute zero is not guaranteed (ms_ticks — uint32), comparison
+   * along (int32_t) The difference in importance gives «not yet». */
   uint32_t next_scan_draw = systick_ms();
   g_last_keyboard_ms = systick_ms();
   g_last_idle_poll_ms = systick_ms();
@@ -260,8 +228,8 @@ int main(void) {
     }
     if (g_scan_due) {
       g_scan_due = false;
-      /* Период 40 мкс считается от момента перезапуска, а не от конца
-       * скана: иначе скан растягивается и гармоники уходят в звук. */
+      /* Period 40 us from the moment of restarting, not
+       * scan: Otherwise, the scan stretches and harmonics go into sound.. */
       if (g_scan_timer_on) {
         Timer0IntClr();
         Timer0Set(SCAN_PERIOD_US);
@@ -286,7 +254,7 @@ int main(void) {
     CONSOLE_Poll();
     SAVE_Poll(now);
     BL_Poll(now);
-    /* Батарея (B25): раз в 1 с, перерисовка только при изменении. */
+    /* Battery (B25): once 1 on, redrawing only when changing. */
     if ((int32_t)(now - next_batt) >= 0) {
       next_batt = now + 1000u;
       uint16_t prev = gBatteryVoltage;
@@ -297,14 +265,6 @@ int main(void) {
     if (TEST_Active()) {
       TEST_Update();
       if (TEST_TakeDirty())
-        g_ui_dirty = true;
-    } else if (SSTV_RX_Active()) {
-      SSTV_RX_Update();
-      if (SSTV_RX_TakeDirty())
-        g_ui_dirty = true;
-    } else if (APRS_RX_Active()) {
-      APRS_RX_Update();
-      if (APRS_RX_TakeDirty())
         g_ui_dirty = true;
     } else if (HFSCAN_IsActive()) {
       HFSCAN_Update();
@@ -350,10 +310,6 @@ int main(void) {
       g_ui_dirty = false;
       if (TEST_Active())
         TEST_Render();
-      else if (SSTV_RX_Active())
-        SSTV_RX_Render();
-      else if (APRS_RX_Active())
-        APRS_RX_Render();
       else if (HFSCAN_IsActive())
         HFSCAN_Render();
       else if (LOOT_IsActive())
@@ -368,10 +324,10 @@ int main(void) {
         VFO_Render();
     }
 
-    /* В покое B9/B8 (I2C RDA) высокие, остальные KEY_OUT низкие; KEY_IN на
-     * negedge будят из WFI. Раз в 1 мс перевзводим idle (RDA/SPI могли
-     * поднять B5/B4), раз в 10 мс коротко опускаем B9/B8 для клавиш этих
-     * столбцов. */
+    /* Alone. B9/B8 (I2C RDA) high, others KEY_OUT lowly; KEY_IN on
+     * negedge sparkle WFI. Once 1 ms transfer idle (RDA/SPI could
+     * lift up B5/B4), once 10 ms short-cut B9/B8 keyboard
+     * column. */
     if (!keyboard_matrix_busy() && now != g_last_idle_ms) {
       g_last_idle_ms = now;
       if (!keyboard_idle_arm()) {

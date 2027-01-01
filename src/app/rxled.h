@@ -3,10 +3,10 @@
 
 #include "type.h"
 
-/* Зелёный RX_LED: net SWSCK/RX_LED = GPIOC13 (pin 2 МК), рядом с фонарём
- * (C14). Пин освобождается из SW-функции вызовом GpioSwIoConfig(0xFF),
- * который уже делает TORCH_Init, поэтому RXLED_Init звать после него. */
+/* The dual-color status LED uses GPIOC13 for RX green and GPIOC12 for TX red.
+ * TORCH_Init releases C12/C13/C14 from the SW function before this is called. */
 void RXLED_Init(void);
 void RXLED_Set(bool on);
+void RXLED_SetTx(bool on);
 
 #endif /* APP_RXLED_H */

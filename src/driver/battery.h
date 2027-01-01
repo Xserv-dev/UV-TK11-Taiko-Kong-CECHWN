@@ -3,19 +3,19 @@
 
 #include <stdint.h>
 
-/* Батарея 2S Li-ion (7.2 В) через делитель на B25 (ADC-канал 8).
- * gBatteryVoltage — в единицах 10 мВ (720 = 7.20 В), как в k1-fw. */
+/* Battery 2S Li-ion (7.2 In) divisor B25 (ADC-channel 8).
+ * gBatteryVoltage — unit 10 mV (720 = 7.20 In), like k1-fw. */
 extern uint16_t gBatteryVoltage;
 extern uint8_t gBatteryPercent;
 
 void BATTERY_Init(void);
 void BATTERY_Update(void);
 
-/* Сырое напряжение на пине (мВ) — для калибровки/диагностики. */
+/* Raw voltage on the pin (mV) — calibration/diagnosis. */
 uint16_t BATTERY_RawMv(void);
 
-/* Калибровка по эталону: подогнать коэффициент так, чтобы текущее
- * напряжение пакета совпало с target_mv (например 7800). */
+/* Calibration by reference: adjust the ratio, current
+ * packet tension coincided with target_mv (for example 7800). */
 void BATTERY_Calibrate(uint32_t target_mv);
 uint16_t BATTERY_Calibration(void);
 

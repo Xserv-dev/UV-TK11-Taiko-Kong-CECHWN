@@ -3,45 +3,45 @@
 #include "gpio.h"
 #include "irqs.h"
 
-/* Матрица клавиатуры TK11 (см. tk11-v3sch.pdf), проверено на железе:
+/* Keyboard matrix TK11 (centimeter. tk11-v3sch.pdf), iron-tested:
  *
- * KEY_OUT1..4 — физические столбцы справа налево, активный уровень низкий:
- *   OUT1=B9  правый столбец  # 0 * EXIT (снизу вверх)
+ * KEY_OUT1..4 — pole, low-level:
+ *   OUT1=B9  pole  # 0 * EXIT (bottom-up)
  *   OUT2=B8                 9 6 3 >
  *   OUT3=B6                 8 5 2 <
  *   OUT4=B5                 7 4 1 MENU
- *   OUT5=B4  верхний ряд V/M A/B BAND (4-й кнопки нет)
+ *   OUT5=B4  top-row V/M A/B BAND (4-No button.)
  *
- * KEY_IN1..4 — физические строки снизу вверх, читаются с подтяжкой вверх:
+ * KEY_IN1..4 — bottom-up, lift-up:
  *   IN1=B20, IN2=B21, IN3=B22, IN4=B26
  *
- * B5/B4 одновременно являются BK4819 CLK/SDA. Пока CS обоих чипов высок,
- * сканирование безопасно; после скана линии возвращаются в высокий уровень
- * (SPI_Bk4819Select сам опускает CLK перед транзакцией).
+ * B5/B4 simultaneously BK4819 CLK/SDA. Bye. CS both chips are high,
+ * scanning; After the scan, the lines return to a high level.
+ * (SPI_Bk4819Select lower CLK pre-transaction).
  */
 #define PIN_SCAN_MASK (GPIOB9 | GPIOB8 | GPIOB6 | GPIOB5 | GPIOB4)
 #define PIN_READ_MASK (GPIOB20 | GPIOB21 | GPIOB22 | GPIOB26)
 #define PIN_PTT GPIOB24
-/* Второй PTT (K23) заходит через R144 на тот же PTT-узел, но даёт
- * делитель R43/R144 (~1.05 В) вместо прямого 0 В. */
+/* Second PTT (K23) comes through R144 same PTT-knot, gives
+ * divider R43/R144 (~1.05 In) straight 0 In. */
 #define PIN_PTT2 GPIOA24
 
-/* Скан гоняется каждый цикл, чтобы его гармоники ушли выше звука. Но
- * GpioSet/ClrRegBits перебирают все 32 бита маски — это тормоз. Пишем
- * строки напрямую через bit-band (один atomic store на пин). */
+/* Scan chases every cycle, Let his harmonics go beyond sound.. But
+ * GpioSet/ClrRegBits go through 32 batter — It's a brake.. Write.
+ * straight through bit-band (single atomic store pin). */
 #define GPIO_B_OUT_ADDR 0x4000202Cu
 #define BB_OUT(bit)                                                            \
   (*(volatile uint32_t *)(0x42000000u +                                        \
                           ((GPIO_B_OUT_ADDR - 0x40000000u) << 5) +             \
                           ((uint32_t)(bit) << 2)))
 
-/* Порядок как scan_pin: OUT1=B9, OUT2=B8, OUT3=B6, OUT4=B5, OUT5=B4. */
+/* Order as well. scan_pin: OUT1=B9, OUT2=B8, OUT3=B6, OUT4=B5, OUT5=B4. */
 static const uint8_t scan_bit[5] = {9, 8, 6, 5, 4};
 static const uint32_t read_pin[4] = {GPIOB20, GPIOB21, GPIOB22, GPIOB26};
 
-/* Проверено на железе: OUT1..4 — физические столбцы слева направо,
- * IN1..4 — строки сверху вниз (MENU, 1, 4, 7); OUT5 — верхний ряд
- * A/B,V/M,BAND (A/B и V/M на этой плате перепутаны местами). */
+/* Tested on iron.: OUT1..4 — pole,
+ * IN1..4 — top-down (MENU, 1, 4, 7); OUT5 — top-row
+ * A/B,V/M,BAND (A/B and V/M This board is mixed up.). */
 static const KEY_Code_t g_keymap[5][4] = {
     {KEY_MENU, KEY_1, KEY_4, KEY_7},
     {KEY_LEFT, KEY_2, KEY_5, KEY_8},
@@ -50,7 +50,7 @@ static const KEY_Code_t g_keymap[5][4] = {
     {KEY_VM, KEY_AB, KEY_BAND, KEY_NONE},
 };
 
-/* K21/K22 подключены прямо к KEY_IN1/KEY_IN2 (без строки матрицы). */
+/* K21/K22 plugged in KEY_IN1/KEY_IN2 (matrixless). */
 static const KEY_Code_t g_side_map[4] = {KEY_SIDE1, KEY_SIDE2, KEY_NONE,
                                          KEY_NONE};
 
@@ -81,8 +81,8 @@ typedef struct {
   bool long_fired;
 } key_context_t;
 
-/* B24 = ADC channel 7. Прямой PTT даёт ~0 В, PTT через R144 — ~1.05 В,
- * отпущено — ~3.3 В. Используем сырые 12-битные значения (0..4095). */
+/* B24 = ADC channel 7. Straight PTT lender ~0 In, PTT through R144 — ~1.05 In,
+ * let go — ~3.3 In. We use raw. 12-bit-value (0..4095). */
 #define PTT_ADC_DIRECT_MAX 512
 #define PTT_ADC_DIV_MAX 2600
 
@@ -93,9 +93,9 @@ static key_timing_config_t g_timing;
 static volatile bool s_key_wake;
 
 static inline void scan_settle(void) {
-  /* ~2 мкс: подтяжка 70 мкА поднимает линию за ~1 мкс. Раньше был цикл
-   * с volatile-счётчиком (~30 мкс), из-за чего скан шёл всего ~3 кГц и
-   * его гармоника была слышна. */
+  /* ~2 us: lift 70 uA line up ~1 us. It used to be a cycle.
+   * on volatile-counter (~30 us), from-What did the scan go for? ~3 kHz and
+   * his harmonica was heard. */
   for (uint32_t i = 0; i < 32; i++)
     __asm volatile("nop");
 }
@@ -126,11 +126,11 @@ static inline void scan_lines_all_low(void) {
     BB_OUT(scan_bit[i]) = 0;
 }
 
-/* В покое B9/B8 (SCL/SDA RDA5807) держим высокими: внешние 10К подтяжки
- * иначе тянут ~0.66 мА. Остальные столбцы низкие. Клавиши столбцов B9/B8
- * не будят по negedge — их ловит короткий импульс keyboard_idle_poll(). */
+/* Alone. B9/B8 (SCL/SDA RDA5807) high: external 10To the suspenders.
+ * drag out ~0.66 mA. Other columns are low. Column keys B9/B8
+ * do not wake negedge — they catch a short pulse keyboard_idle_poll(). */
 static inline void scan_lines_idle(void) {
-  BB_OUT(scan_bit[1]) = 1; /* SDA high, пока SCL low — без START/STOP */
+  BB_OUT(scan_bit[1]) = 1; /* SDA high, while SCL low — without START/STOP */
   BB_OUT(scan_bit[0]) = 1;
   BB_OUT(scan_bit[2]) = 0;
   BB_OUT(scan_bit[3]) = 0;
@@ -138,7 +138,7 @@ static inline void scan_lines_idle(void) {
 }
 
 static KEY_Code_t scan_matrix(void) {
-  /* Сначала side-keys: ни одна строка не тянется вниз. */
+  /* First. side-keys: No line goes down.. */
   scan_lines_all_high();
   uint32_t pressed = read_stable();
   for (uint8_t col = 0; col < 4; col++) {
@@ -148,12 +148,12 @@ static KEY_Code_t scan_matrix(void) {
 
   for (uint8_t row = 0; row < 5; row++) {
     scan_lines_all_high();
-    /* OUT2 = I2C SDA (RDA5807), OUT1 = I2C SCL. Чтобы скан не выдал
-     * START (SDA вниз при высоком SCL), сначала опускаем SCL. Клавиша
-     * столбца OUT1 к этому моменту уже найдена и вернула бы результат. */
+    /* OUT2 = I2C SDA (RDA5807), OUT1 = I2C SCL. Don't let the scan out.
+     * START (SDA downward SCL), drop first SCL. keyboard
+     * column OUT1 It has already been found and will return the result.. */
     if (row == 1) {
-      /* SCL (B9) вниз заметно раньше SDA (B8): иначе на быстрых bit-band
-       * записях RDA5807 может увидеть START. */
+      /* SCL (B9) downhill SDA (B8): fast bit-band
+       * notebook RDA5807 see START. */
       BB_OUT(scan_bit[0]) = 0;
       scan_settle();
     }
@@ -173,7 +173,7 @@ static KEY_Code_t scan_matrix(void) {
 static void scan_ptt(bool *ptt, bool *ptt2) {
   uint16_t raw = SarAdcChannelGetValue(ADC_CHANNEL_B24);
   g_ptt_raw = raw;
-  /* PTT1 (K23, через делитель) ≈ 1337, PTT2 (прямой ключ) ≈ 11. */
+  /* PTT1 (K23, divider) ≈ 1337, PTT2 (key) ≈ 11. */
   *ptt = raw >= PTT_ADC_DIRECT_MAX && raw < PTT_ADC_DIV_MAX;
   *ptt2 = raw < PTT_ADC_DIRECT_MAX;
 }
@@ -235,7 +235,7 @@ static void process_key(KEY_Code_t key, bool pressed, uint32_t now_ms) {
       ctx->timestamp = now_ms;
     } else if ((now_ms - ctx->timestamp) >= g_timing.debounce_ms) {
       ctx->state = STATE_IDLE;
-      if (!ctx->long_fired || key == KEY_PTT)
+      if (!ctx->long_fired || key == KEY_PTT || key == KEY_PTT2)
         emit(key, KEY_EVENT_RELEASE);
       ctx->long_fired = false;
     }
@@ -249,33 +249,33 @@ void keyboard_init(key_event_callback_t callback) {
   g_callback = callback;
   g_timing = keyboard_get_default_timing();
 
-  /* KEY_IN — входы с внутренней подтяжкой вверх. */
+  /* KEY_IN — top-up. */
   GpioClrRegBits(GPIO_B_OE, PIN_READ_MASK);
   GpioSetRegBits(GPIO_B_IE, PIN_READ_MASK);
   GpioClrRegBits(GPIO_B_PU, PIN_READ_MASK);
   GpioClrRegBits(GPIO_B_PD, PIN_READ_MASK);
-  GpioSetRegBits(GPIO_B_DS, PIN_READ_MASK); /* сильная подтяжка ~70uA */
+  GpioSetRegBits(GPIO_B_DS, PIN_READ_MASK); /* pull-up ~70uA */
 
-  /* PTT: B24 — ADC-канал 7, читаем уровень делителя R43/R144. */
+  /* PTT: B24 — ADC-channel 7, divisor R43/R144. */
   SarAdcGpioSel(ADC_CHANNEL_B24);
 
-  /* A24/U1_RXD — вернуть пин в GPIO без подтяжки, чтобы не нагружать
-   * делитель PTT (второй ключ K23 идёт через R144/R14). */
+  /* A24/U1_RXD — kick back GPIO liftless, load off
+   * divider PTT (key K23 passing R144/R14). */
   GpioBuartRxIoConfig(RESTORE_TO_GENERAL_IO);
   GpioClrRegBits(GPIO_A_OE, PIN_PTT2);
   GpioSetRegBits(GPIO_A_IE, PIN_PTT2);
   GpioSetRegBits(GPIO_A_PU, PIN_PTT2); /* no pull */
   GpioClrRegBits(GPIO_A_PD, PIN_PTT2);
 
-  /* KEY_OUT — выходы, в покое высокий уровень. 8 мА (OUTDS=0): медленнее
-   * фронты, меньше ВЧ-помех в RF/аудио (B8/B9 делят шину с I2C RDA5807). */
+  /* KEY_OUT — exits, resting. 8 mA (OUTDS=0): slower
+   * fronts, less RF-jamming RF/audio (B8/B9 split I2C RDA5807). */
   GpioClrRegBits(GPIO_B_IE, PIN_SCAN_MASK);
   GpioSetRegBits(GPIO_B_OE, PIN_SCAN_MASK);
   GpioClrRegBits(GPIO_B_OUTDS, PIN_SCAN_MASK);
   scan_lines_all_high();
 
-  /* KEY_IN может будить ядро из WFI: в покое все KEY_OUT прижаты к земле,
-   * нажатие любой клавиши тянет соответствующий вход вниз (neg edge). */
+  /* KEY_IN can wake the nucleus WFI: quietly KEY_OUT grounded,
+   * pressing any key pulls the corresponding input down (neg edge). */
   NVIC_SetPriority(GPIO_IRQn, IRQ_PRIO_LOWEST);
   NVIC_ClearPendingIRQ(GPIO_IRQn);
   NVIC_EnableIRQ(GPIO_IRQn);
@@ -334,7 +334,7 @@ void keyboard_tick(uint32_t now_ms) {
   keyboard_ptt(now_ms);
 }
 
-/* --- WFI: сон до нажатия клавиши --- */
+/* --- WFI: keyboard --- */
 
 void GPIO_Handler(void) {
   for (uint8_t i = 0; i < 4; i++) {
@@ -357,8 +357,8 @@ void keyboard_idle_disarm(void) {
   }
 }
 
-/* В покое B9/B8 высокие, остальные KEY_OUT низкие; negedge на KEY_IN будит
- * ядро. Возвращает false, если клавиша уже нажата (тогда нужен обычный скан). */
+/* Alone. B9/B8 high, others KEY_OUT lowly; negedge on KEY_IN wake-up
+ * core. Returns. false, if the key is already pressed (Then you need a regular scan.). */
 bool keyboard_idle_arm(void) {
   scan_lines_idle();
   scan_settle();
@@ -374,9 +374,9 @@ bool keyboard_idle_arm(void) {
   return true;
 }
 
-/* Коротко опустить SCL/SDA (сначала SCL, затем SDA — без START), проверить
- * строки и вернуть линии высокими. Так клавиши столбцов B9/B8 ловятся без
- * постоянных 0.66 мА через подтяжки. */
+/* Lower briefly SCL/SDA (first SCL, later SDA — without START), check out
+ * strings and return lines high. So column keys. B9/B8 flatten
+ * permanent 0.66 mA suspender. */
 bool keyboard_idle_poll(void) {
   BB_OUT(scan_bit[0]) = 0;
   scan_settle();
@@ -391,8 +391,8 @@ bool keyboard_idle_poll(void) {
   return pressed;
 }
 
-/* Есть ли активная матричная клавиша/дребезг. PTT сюда не входит: его ADC
- * опрашивается раз в 1 мс и не требует частого скана матрицы. */
+/* Is there an active matrix key?/rattle. PTT doesn't come in: his ADC
+ * interrogate 1 ms and does not require frequent matrix scanning. */
 bool keyboard_matrix_busy(void) {
   for (uint8_t i = 0; i < KEY_COUNT; i++) {
     if (i == KEY_PTT || i == KEY_PTT2)

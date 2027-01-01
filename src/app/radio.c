@@ -10,22 +10,21 @@
 #include "misc.h"
 #include "backlight.h"
 #include "rxled.h"
-#include "css_codes.h"
 #include "save.h"
 #include "spi_flash.h"
 
 typedef struct {
   const char *name;
-  uint32_t start; /* 10 Гц */
-  uint32_t end;   /* 10 Гц, включительно */
-  uint8_t step;   /* индекс в STEP_F10 */
-  uint8_t mod;    /* RadioMod по умолчанию */
-  uint8_t bw;     /* BK4819_FilterBandwidth_t по умолчанию */
+  uint32_t start; /* 10 Hz */
+  uint32_t end;   /* 10 Hz, inclusively */
+  uint8_t step;   /* index STEP_F10 */
+  uint8_t mod;    /* RadioMod default */
+  uint8_t bw;     /* BK4819_FilterBandwidth_t default */
 } Band;
 
-/* План диапазонов из стокового CPS (chn_freq_rang_Items). Используется для
- * подсказки модуляции/шага при прямом вводе и имени диапазона. Фильтр
- * переднего плана теперь выбирается вручную (BAND). */
+/* Stock range plan CPS (chn_freq_rang_Items). Used for
+ * modulation/step at direct input and range name. Filter
+ * Foreground is now selected manually (BAND). */
 static const Band BANDS[] = {
     {"SW/MW", 0u, 1800u * KHZ, 3, RADIO_MOD_AM, BK4819_FILTER_BW_6k},
     {"1.8-18M", 1800u * KHZ, 18000u * KHZ, 5, RADIO_MOD_AM,
@@ -33,7 +32,7 @@ static const Band BANDS[] = {
     {"18-32M", 18u * MHZ, 32u * MHZ, 5, RADIO_MOD_AM, BK4819_FILTER_BW_6k},
     {"32-76M", 32u * MHZ, 76u * MHZ, 11, RADIO_MOD_FM,
      BK4819_FILTER_BW_12k},
-    /* FM-вещание: 100 кГц — ровно шаг сетки RDA5807 (band 0). */
+    /* FM-broadcasting: 100 kHz — straight-line RDA5807 (band 0). */
     {"76-108M", 76u * MHZ, 108u * MHZ, 13, RADIO_MOD_FM,
      BK4819_FILTER_BW_12k},
     {"108-136M", 108u * MHZ, 136u * MHZ, 11, RADIO_MOD_AM,
@@ -76,8 +75,8 @@ static const char *const BW_NAMES[10] = {"6k",  "7k",  "9k",  "10k", "12k",
 static const char *const FILTER_NAMES[RF_COUNT] = {"SW", "30",  "50", "150",
                                                    "430", "600", "800"};
 
-/* RX0 (VFO A) управляет только 150/430 (снабжение RXV + PIN-диоды).
- * RX1 (VFO B) — всеми фильтрами (SW/MW, 30, 50, 600, 800 + 150/430 PIN). */
+/* RX0 (VFO A) governs 150/430 (supply RXV + PIN-diodes).
+ * RX1 (VFO B) — all filters (SW/MW, 30, 50, 600, 800 + 150/430 PIN). */
 static const uint8_t FILTERS_A[] = {RF_150, RF_430};
 static const uint8_t FILTERS_B[] = {RF_SW_MW, RF_30,  RF_50, RF_150,
                                     RF_430,   RF_600, RF_800};
@@ -85,139 +84,48 @@ static const uint8_t FILTERS_B[] = {RF_SW_MW, RF_30,  RF_50, RF_150,
 Vfo gVfo[2];
 uint8_t gActiveVfo;
 
-static RadioCss s_rx_css[2];
-static RadioCss s_tx_css[2];
-static bool s_rx_css_open[2];
-static bool s_hf_active;
-
 static uint16_t s_rssi_raw[2];
 static uint8_t s_noise_raw[2];
 static uint8_t s_glitch_raw[2];
 static bool s_rssi_updates = true;
-/* Флаги открытия шумодава по RX (аппаратный флаг BK4819 REG_0C bit1),
- * как k1-fw RADIO_CheckSquelch — оттуда же читаются в статусной строке.
- * s_sql_rx[2] заполняется в RADIO_Poll после чтения RSSI каждого тракта. */
+/* Flags of the opening of the noise maker RX (hardware-flag BK4819 REG_0C bit1),
+ * how k1-fw RADIO_CheckSquelch — from there are also read in the status line.
+ * s_sql_rx[2] fill in RADIO_Poll reading RSSI pathway. */
 static bool s_sql_rx[2];
-/* Аудио по шумодаву (как k1-fw RADIO_UpdateSquelch): AF тракта открыт, только
- * когда UI-шумодав включён (sql_open) И аппаратный флаг BK4819 открыт.
- * s_af_valid — последнее применённое состояние, чтобы не дёргать SPI каждый
- * опрос; сбрасывается в radio_apply. */
+/* Audio by noise maker (how k1-fw RADIO_UpdateSquelch): AF path open, only
+ * when UI-noisemaker (sql_open) And the hardware flag. BK4819 openly.
+ * s_af_valid — last-state, keep out SPI each
+ * survey; drop in radio_apply. */
 static bool s_af_valid[2];
 static bool s_af_open[2];
-/* Монитор (как gMonitorMode в k1-fw): SIDE1/SIDE2 форсируют открытие AF
- * тракта RX0/RX1 независимо от аппаратного флага шумодава. sql_open остаётся
- * «шумодав включён», поэтому скан/FC/панорама (sql_open=false = mute) не
- * затрагиваются. */
+/* Monitor (how gMonitorMode into k1-fw): SIDE1/SIDE2 force the opening AF
+ * path RX0/RX1 regardless of the hardware flag. sql_open remains
+ * «noisemaker», hence/FC/panorama (sql_open=false = mute) not
+ * affected. */
 static bool s_monitor[2];
-/* Multiwatch: false — слушаем только активный VFO (неактивный глушим по AF,
- * флаг sql_open неактивного не трогаем); true — оба тракта по своим
- * шумодавам. Долгое MENU в VFO. */
+/* Multiwatch: false — We only listen to active VFO (deadpan AF,
+ * flag sql_open dormant); true — both ways
+ * noisemakers. Long time. MENU into VFO. */
 static bool s_mw = false;
-/* Активный VFO в 87..108 МГц FM обслуживает RDA5807 (его пины делятся с
- * клавиатурой), иначе — BK4819. */
+/* Active. VFO into 87..108 MHz FM serve RDA5807 (his pins share with
+ * keyboard), otherwise — BK4819. */
 static bool s_rda_active;
-/* Активный VFO в полосе FM-вещания: AF его BK глушим независимо от того,
- * удалась ли I2C-инициализация RDA. Иначе при NAK на шине BK подмешивает
- * свой (кривой) FM-демод к аудио RDA — слышен свист/писк. */
+/* Active. VFO striped FM-broadcasting: AF his BK suffocate no matter what,
+ * succeeded I2C-initialization RDA. Otherwise NAK tyre BK mixer
+ * own (curve) FM-demode RDA — whistle/squeak. */
 static bool s_rda_band;
-/* BK-тракт погашен (REG_30=0): либо активный VFO отдан RDA5807, либо
- * неактивный тракт не участвует в VFO (multiwatch выключен). */
+/* BK-strip (REG_30=0): active VFO given RDA5807, either
+ * inactive tract is not involved in VFO (multiwatch switched off). */
 static bool s_bk_off[2];
-/* Временные пользователи неактивного тракта (панорама) держат его
- * включённым, даже если multiwatch выключен. */
+/* Temporary users of the inactive tract (panorama) hold him
+ * included, even multiwatch switched off. */
 static uint8_t s_rx_force;
 static bool s_tx_active;
 static uint8_t s_tx_receiver;
+static RadioTxMode s_tx_mode;
 
-#define CSS_SAVE_VALUE_MASK 0x01FFu
-
-static uint16_t css_save_value(RadioCss css) {
-  switch (css.type) {
-  case RADIO_CSS_CTCSS:
-    return css.code < CSS_CTCSS_COUNT ? (uint16_t)(css.code + 1u) : 0u;
-  case RADIO_CSS_DCS:
-    return css.code < CSS_DCS_COUNT
-               ? (uint16_t)(CSS_CTCSS_COUNT + css.code + 1u)
-               : 0u;
-  case RADIO_CSS_DCS_INVERTED:
-    return css.code < CSS_DCS_COUNT
-               ? (uint16_t)(CSS_CTCSS_COUNT + CSS_DCS_COUNT + css.code + 1u)
-               : 0u;
-  default:
-    return 0u;
-  }
-}
-
-static RadioCss css_restore_value(uint16_t value) {
-  RadioCss css = {RADIO_CSS_OFF, 0};
-  if (value == 0u || value > CSS_CTCSS_COUNT + 2u * CSS_DCS_COUNT)
-    return css;
-  if (value <= CSS_CTCSS_COUNT) {
-    css.type = RADIO_CSS_CTCSS;
-    css.code = (uint8_t)(value - 1u);
-  } else if (value <= CSS_CTCSS_COUNT + CSS_DCS_COUNT) {
-    css.type = RADIO_CSS_DCS;
-    css.code = (uint8_t)(value - CSS_CTCSS_COUNT - 1u);
-  } else {
-    css.type = RADIO_CSS_DCS_INVERTED;
-    css.code =
-        (uint8_t)(value - CSS_CTCSS_COUNT - CSS_DCS_COUNT - 1u);
-  }
-  return css;
-}
-
-static uint32_t css_save_pair(uint8_t vfo) {
-  return (uint32_t)css_save_value(s_rx_css[vfo]) |
-         ((uint32_t)css_save_value(s_tx_css[vfo]) << 9);
-}
-
-static uint32_t css_restore_pair(const Vfo *v) {
-  return ((uint32_t)(v->filter >> 3) & 0x1Fu) |
-         (((uint32_t)(v->mod >> 2) & 0x3Fu) << 5) |
-         (((uint32_t)(v->bw >> 4) & 0x0Fu) << 11) |
-         (((uint32_t)(v->step >> 4) & 0x07u) << 15);
-}
-
-static void css_apply_rx(uint8_t i) {
-  const RadioCss css = s_rx_css[i];
-  if (gVfo[i].mod != RADIO_MOD_FM || css.type == RADIO_CSS_OFF) {
-    BK4819_ExitSubAu();
-    s_rx_css_open[i] = true;
-    return;
-  }
-
-  s_rx_css_open[i] = false;
-  if (css.type == RADIO_CSS_CTCSS)
-    BK4819_SetCTCSSFrequency(CSS_CTCSS_TENTHS_HZ[css.code]);
-  else
-    BK4819_SetCDCSSCodeWord(
-        CSS_DCS_Codeword(css.code, css.type == RADIO_CSS_DCS_INVERTED));
-}
-
-static bool css_detected(uint8_t i) {
-  const RadioCss css = s_rx_css[i];
-  if (gVfo[i].mod != RADIO_MOD_FM || css.type == RADIO_CSS_OFF)
-    return true;
-  if (css.type == RADIO_CSS_CTCSS)
-    return BK4819_GetCTCType() == 1u;
-  return BK4819_GetCDCSSCodeType() ==
-         (css.type == RADIO_CSS_DCS ? 1u : 2u);
-}
-
-static void css_apply_tx(uint8_t i) {
-  const RadioCss css = s_tx_css[i];
-  if (css.type == RADIO_CSS_OFF) {
-    BK4819_ExitSubAu();
-  } else if (css.type == RADIO_CSS_CTCSS) {
-    BK4819_SetCTCSSFrequency(CSS_CTCSS_TENTHS_HZ[css.code]);
-  } else {
-    BK4819_SetCDCSSCodeWord(
-        CSS_DCS_Codeword(css.code, css.type == RADIO_CSS_DCS_INVERTED));
-  }
-}
-
-/* AUDIO_PA_EN = GPIOC11 (LN4898): держим включённым только когда есть
- * реальный звук — открыт AF хотя бы одного BK или играет RDA5807. */
+/* AUDIO_PA_EN = GPIOC11 (LN4898): Keep it on only when it's on.
+ * sound — openly AF at least one BK play RDA5807. */
 static bool s_pa_on;
 
 static void audio_pa_set(bool on) {
@@ -238,11 +146,11 @@ void RADIO_RefreshAudio(void) {
   audio_pa_set(on);
 }
 
-/* Включение/выключение аудиотракта BK в порядке s0v4 (toggleBK4819):
- *   включение — AF DAC/AF, пауза, затем AUDIO_PA_EN;
- *   выключение — сначала AUDIO_PA_EN, пауза, затем AF DAC/AF.
- * Иначе включение/выключение усилителя при живом выходе DAC даёт щелчок
- * (заметно при выходе из сканера, когда тракт переключается целиком). */
+/* Inclusion/switch off BK fine s0v4 (toggleBK4819):
+ *   inclusion — AF DAC/AF, pause, later AUDIO_PA_EN;
+ *   shutdown — first AUDIO_PA_EN, pause, later AF DAC/AF.
+ * Other than inclusion/shutdown DAC click
+ * (noticeably when leaving the scanner, when the path is switched whole). */
 #define AUDIO_SETTLE_MS 8u
 
 static void audio_gate_open(uint8_t i, BK4819_AF_Type_t af) {
@@ -251,7 +159,7 @@ static void audio_gate_open(uint8_t i, BK4819_AF_Type_t af) {
   s_af_valid[i] = true;
   BK4819_SelectReceiver(i);
   if (was_open) {
-    /* Тракт уже звучит — меняем только тип AF, без паузы/перещёлкивания PA. */
+    /* The track already sounds. — change only the type AF, pauselessly/snapping PA. */
     BK4819_SetAF(af);
     RADIO_RefreshAudio();
     return;
@@ -268,8 +176,8 @@ static void audio_gate_close(uint8_t i) {
   s_af_valid[i] = true;
   if (!was_open)
     return;
-  /* PA гасим первым (пока DAC ещё жив), затем пауза и только потом
-   * глушим AF/DAC — отключение DAC уже не усиливается. */
+  /* PA hasim (while DAC alive), Then pause and then
+   * silenced AF/DAC — shutdown DAC no longer intensifies. */
   RADIO_RefreshAudio();
   delay_ms(AUDIO_SETTLE_MS);
   BK4819_SelectReceiver(i);
@@ -277,17 +185,18 @@ static void audio_gate_close(uint8_t i) {
   BK4819_ToggleAFDAC(false);
 }
 
-/* HF/КВ апконвертер. ПЧ = u32MwSwLoFreq из калибровки (flash 0x0A0340),
- * в единицах 10 Гц; сток инициализирует её значением 0x20A760 (21.4 МГц).
- * RX1/BK4819N в TX генерирует LO = f_КВ + ПЧ (PAOUT, пин 17),
- * RX0/BK4829 принимает ПЧ. Значения сняты с открытой прошивки стока. */
+/* HF/HF upconverter. IF = u32MwSwLoFreq calibrated (flash 0x0A0340),
+ * unit 10 Hz; stock initializes its meaning 0x20A760 (21.4 MHz).
+ * RX1/BK4819N into TX generate LO = f_HF + IF (PAOUT, pin 17),
+ * RX0/BK4829 accept IF. Values removed from open drain firmware. */
 #define HF_CAL_ADDR 0x0A0340u
 #define HF_IF_DEFAULT (21400u * KHZ)
 static uint32_t s_hf_if_f10 = HF_IF_DEFAULT;
+static bool s_hf_active;
 
-/* Ключи антенн КВ (проверено на железе): на RX0 нужны RF_5VC (bit4) —
- * питание цепочки RXV→50RXV/30RXV — и 5R_EN (bit2); на RX1 — RF_30EN
- * (bit2, 30RXV ПЧ) и SW/MW (bit4). Итог: REG_33 = 0x8014 на обоих чипах. */
+/* Antenna keys HF (iron-tested): on RX0 needed RF_5VC (bit4) —
+ * feed-in RXV→50RXV/30RXV — and 5R_EN (bit2); on RX1 — RF_30EN
+ * (bit2, 30RXV IF) and SW/MW (bit4). Outcome: REG_33 = 0x8014 chipboard. */
 #define HF_RX0_BITS 0x14u
 #define HF_RX1_BITS 0x14u
 
@@ -301,16 +210,16 @@ static void hf_cal_init(void) {
 }
 
 #define B(n) (1u << (n))
-/* База REG_33: бит15 как в дефолте, выходы разрешены (биты 8..14 = 0).
- * RX0: gpio6 не используется -> запрет (бит14); 5R_EN всегда включён. */
+/* Base REG_33: bit15 default, exits allowed (bit 8..14 = 0).
+ * RX0: gpio6 unused -> prohibition (bit14); 5R_EN always on. */
 #define RX0_BASE (0xC000u | B(2))
 #define RX1_BASE (0x8000u)
 
 static uint16_t rx0_bits(void) {
-  /* RF_5VC (bit4) и 5R_EN (bit2) питают общий антенный тракт RXV, поэтому
-   * держим их всегда. Собственные PIN-диоды/5UC и ключи RX1 — только у
-   * реально включённого чипа (REG_30 != 0), иначе погашенный тракт продолжал
-   * бы жечь PIN-диоды и варикапы. */
+  /* RF_5VC (bit4) and 5R_EN (bit2) feed the common antenna path RXV, therefore
+   * keep them always. Own PIN-diodes/5UC keys RX1 — only
+   * chip-on (REG_30 != 0), lateral
+   * burn PIN-diodes. */
   uint16_t v = (uint16_t)(RX0_BASE | B(4));
   bool on0 = !s_bk_off[0];
   bool on1 = !s_bk_off[1];
@@ -322,9 +231,9 @@ static uint16_t rx0_bits(void) {
       v |= B(3) | B(0); /* RF_5UC + 430_RF1 */
   }
 
-  /* Питание варикапных фильтров RX1 (VFO B) идёт с RX0. */
+  /* Nutrition of varicapine filters RX1 (VFO B) goes RX0. */
   if (on1 && gVfo[1].filter == RF_430)
-    v |= B(3); /* RF_5UC; RF_5VC уже есть */
+    v |= B(3); /* RF_5UC; RF_5VC already */
 
   return v;
 }
@@ -332,7 +241,7 @@ static uint16_t rx0_bits(void) {
 static uint16_t rx1_bits(void) {
   uint16_t v = RX1_BASE;
   if (s_bk_off[1])
-    return v; /* тракт погашен — его PIN-диоды не нужны */
+    return v; /* strip — his PIN-No diodes needed */
 
   switch (gVfo[1].filter) {
   case RF_SW_MW:
@@ -372,8 +281,8 @@ static int8_t band_for_freq(uint32_t f10) {
   return -1;
 }
 
-/* Последнее записанное состояние REG_33 по чипам: ключи диапазонов меняются
- * редко, поэтому писать их на каждую перестройку незачем. */
+/* Last recorded state REG_33 chipwise: range keys change
+ * rarely, Therefore, it is not necessary to write them for each restructuring.. */
 static uint16_t s_fe_bits[2];
 static bool s_fe_valid;
 
@@ -407,10 +316,10 @@ static ModulationType driver_mod(uint8_t mod) {
   }
 }
 
-/* Нужен ли BK-тракт i: в КВ оба чипа заняты (RX0 — ПЧ, RX1 — гетеродин в
- * TX), при multiwatch — оба VFO, иначе только активный и явно
- * прослушиваемый через SIDE-монитор. Активный BK в FM-вещании не нужен:
- * его заменяет RDA5807 (LO иначе свистит с LO RDA). */
+/* Should I? BK-path i: into HF both chips are busy (RX0 — IF, RX1 — heterodyne
+ * TX), upon multiwatch — both VFO, otherwise only active and clearly
+ * listening SIDE-monitor. Active. BK into FM-broadcasting:
+ * replace RDA5807 (LO whistle LO RDA). */
 static bool rx_required(uint8_t i) {
   if (s_hf_active)
     return true;
@@ -426,9 +335,9 @@ static bool rx_required(uint8_t i) {
 static void apply_rx(uint8_t i) {
   Vfo *v = &gVfo[i];
   BK4819_SelectReceiver(i);
-  /* Неактивный тракт гасим в сон (REG_30=0 + REG_37, ~200 мкА по reference
-   * driver.c), а не только AF: иначе он продолжает потреблять и его LO
-   * шумит в общий тракт. Включаем обратно при multiwatch/мониторе/панораме. */
+  /* Inactive tract quenches in sleep (REG_30=0 + REG_37, ~200 uA along reference
+   * driver.c), not AF: Otherwise, he continues to consume it. LO
+   * common-path. Turn it back on when multiwatch/monitor/panorama. */
   if (!rx_required(i)) {
     if (!s_bk_off[i]) {
       BK4819_Sleep();
@@ -449,13 +358,12 @@ static void apply_rx(uint8_t i) {
   if (!s_monitor[i] && !v->sql_open)
     BK4819_SetAF(BK4819_AF_MUTE);
   BK4819_TuneTo(v->f10, false);
-  /* Аппаратный шумодав чипа BK4819 полностью как в k1-fw: тип
-   * RSSI+noise+glitch (SQ_TYPE_NAMES[0]="RNG"), порог sql.value=4,
-   * open/close delay 1. Флаг REG_0C bit1 читается в RADIO_Poll → открытие
-   * (RADIO_SquelchOpen), по нему же открывается AF (squelch_update_af). */
+  /* Hardware chip noise maker BK4819 fully k1-fw: type
+   * RSSI+noise+glitch (SQ_TYPE_NAMES[0]="RNG"), threshold sql.value=4,
+   * open/close delay 1. Flag. REG_0C bit1 readable RADIO_Poll → discovery
+   * (RADIO_SquelchOpen), It also opens up. AF (squelch_update_af). */
   BK4819_SquelchType(SQUELCH_RSSI_NOISE_GLITCH);
   BK4819_Squelch(v->sql_value, v->f10, 1u, 1u);
-  css_apply_rx(i);
 }
 
 static bool is_hf_active(void) {
@@ -463,19 +371,17 @@ static bool is_hf_active(void) {
   return b == 0 || b == 1;
 }
 
-/* КВ-тракт: RX0 = приёмник ПЧ, RX1 = гетеродин в TX (f + ПЧ).
- * Последовательность REG_30/36/37/47/52/7E повторяет стоковую (0xB7FE/0xBA2A). */
+/* HF-path: RX0 = receiver IF, RX1 = heterodyne TX (f + IF).
+ * Consistency REG_30/36/37/47/52/7E stock (0xB7FE/0xBA2A). */
 static void apply_hf(uint32_t hf_f10) {
   uint32_t lo_f10 = hf_f10 + s_hf_if_f10;
   ModulationType mod = driver_mod(gVfo[gActiveVfo].mod);
 
-  /* RX0: ПЧ. Аудио открывается по шумодаву в squelch_update_af().
-   * REG_33 = RF_5VC+5R_EN: RF_5VC питает RXV→50RXV/30RXV (ключи ANT1). */
+  /* RX0: IF. Audio opens by noise making in squelch_update_af().
+   * REG_33 = RF_5VC+5R_EN: RF_5VC feed RXV→50RXV/30RXV (keynote ANT1). */
   BK4819_SelectReceiver(0);
-  BK4819_ExitSubAu();
-  s_rx_css_open[0] = true;
-  /* Переход из FM-вещания (RDA) гасит активный BK целиком; без возврата
-   * в RX (REG_30=0) КВ-тракт остаётся немым. */
+  /* Transition from FM-broadcasting (RDA) quench BK whole; returnless
+   * into RX (REG_30=0) HF-path remains mute. */
   if (s_bk_off[0])
     BK4819_RX_TurnOn();
   uint16_t hf_rx0 = (uint16_t)(0x8000u | HF_RX0_BITS);
@@ -483,22 +389,20 @@ static void apply_hf(uint32_t hf_f10) {
     BK4819_WriteRegister(BK4819_REG_33, hf_rx0);
     s_fe_bits[0] = hf_rx0;
   }
-  /* Порядок как в стоке: tune → фильтр ПЧ → модуляция (C6C6). */
+  /* It's a drain.: tune → filter IF → modulation (C6C6). */
   BK4819_TuneTo(s_hf_if_f10, false);
   BK4819_SetModulation(mod);
-  /* AM-AGC (как k1-fw: SetAGC(mod!=AM, gain)) — иначе перегруз/свист. */
+  /* AM-AGC (how k1-fw: SetAGC(mod!=AM, gain)) — load/whistle. */
   BK4819_SetAGC(mod != MOD_AM, gVfo[gActiveVfo].gain);
-  /* ПЧ-фильтр как в стоке: B672(chip0, index=2) → REG_43=0x205C. */
+  /* IF-drain: B672(chip0, index=2) → REG_43=0x205C. */
   BK4819_WriteRegister(BK4819_REG_43, 0x205C);
-  /* Шумодав на RX0 как на VHF/UHF: SetModulation() снова открывает AF, поэтому
-   * gate применяет squelch_update_af() после apply_hf. */
+  /* Noisy RX0 like VHF/UHF: SetModulation() opens AF, therefore
+   * gate apply squelch_update_af() later apply_hf. */
   BK4819_SquelchType(SQUELCH_RSSI_NOISE_GLITCH);
   BK4819_Squelch(gVfo[gActiveVfo].sql_value, hf_f10, 1u, 1u);
 
-  /* RX1: LO в TX на f + ПЧ. */
+  /* RX1: LO into TX on f + IF. */
   BK4819_SelectReceiver(1);
-  BK4819_ExitSubAu();
-  s_rx_css_open[1] = true;
   uint16_t hf_rx1 = (uint16_t)(RX1_BASE | HF_RX1_BITS);
   if (!s_fe_valid || s_fe_bits[1] != hf_rx1) {
     BK4819_WriteRegister(BK4819_REG_33, hf_rx1);
@@ -514,14 +418,14 @@ static void apply_hf(uint32_t hf_f10) {
   BK4819_WriteRegister(BK4819_REG_30, 0xC1FA); /* TX/LO + PA */
   BK4819_WriteRegister(BK4819_REG_36, 0xFFBF); /* PA bias/gain max */
 
-  /* Оба тракта уже перенастроены: признак «BK погашен под RDA» больше не
-   * соответствует железу. В кэше REG_33 теперь КВ-ключи. */
+  /* Both tracks are already reconfigured.: sign «BK paid off RDA» no more
+   * iron. In cash. REG_33 now HF-keynote. */
   s_bk_off[0] = s_bk_off[1] = false;
   s_fe_valid = true;
 }
 
-/* Перестройка КВ-тракта для анализатора/панорамы: RX0 остаётся на ПЧ,
- * RX1-гетеродин уходит на f + ПЧ. Звук глушим: свип не должен «шуршать». */
+/* Perestroika HF-analyzer/panorama: RX0 stays IF,
+ * RX1-heterodin leaves f + IF. The sound of silence: swipe should not «rustle». */
 void RADIO_HfTune(uint32_t f10) {
   if (!s_hf_active)
     return;
@@ -531,10 +435,10 @@ void RADIO_HfTune(uint32_t f10) {
   audio_gate_close(0);
 }
 
-/* Лёгкая перестройка КВ-сканера: RX0 уже стоит на ПЧ с AM-демодулятором,
- * поэтому меняем только частоту RX1-гетеродина (f + ПЧ). Импульс VCO-
- * калибровки внутри TuneTo обязателен: без него PLL остаётся на старой
- * калибровке и приём пропадает. */
+/* Easy restructuring HF-scanner: RX0 already IF on AM-demodulator,
+ * So we only change the frequency. RX1-heterogene (f + IF). Pulse. VCO-
+ * calibration TuneTo mandatory: without PLL stays on
+ * calibration and reception disappears. */
 void RADIO_HfScanTune(uint32_t f10) {
   if (!s_hf_active)
     return;
@@ -543,7 +447,7 @@ void RADIO_HfScanTune(uint32_t f10) {
   BK4819_SelectReceiver(0);
 }
 
-/* Звук КВ-приёмника (RX0/ПЧ) для ручного прослушивания в анализаторе. */
+/* Sound. HF-receiver (RX0/IF) for manual listening in the analyzer. */
 void RADIO_HfSetAudio(bool on) {
   if (!s_hf_active)
     return;
@@ -553,11 +457,11 @@ void RADIO_HfSetAudio(bool on) {
     audio_gate_close(0);
 }
 
-/* Открытие аудио по шумодаву (аналог k1-fw RADIO_UpdateSquelch): AF тракта
- * (активного, либо обоих при multiwatch) открыт, только когда UI-шумодав
- * включён (sql_open) и аппаратный флаг BK4819 открыт (s_sql_rx, REG_0C bit1).
- * В FM-вещании RDA не вмешиваемся — там AF своим путём. В КВ аудио и
- * шумодав — на RX0 (ПЧ), RX1 там гетеродин в TX. */
+/* Opening audio by sounding (analogue k1-fw RADIO_UpdateSquelch): AF path
+ * (active, or both multiwatch) openly, only UI-noisemaker
+ * included (sql_open) and hardware flag BK4819 openly (s_sql_rx, REG_0C bit1).
+ * In FM-broadcasting RDA Stay out of it. — there AF way. In HF audio
+ * noisemaker — on RX0 (IF), RX1 heterodyne TX. */
 static void squelch_update_af(void) {
   if (s_rda_active)
     return;
@@ -565,17 +469,16 @@ static void squelch_update_af(void) {
   bool changed = false;
   for (uint8_t k = 0; k < n; k++) {
     uint8_t i = s_hf_active ? 0u : k;
-    /* Неактивный тракт слушаем только в multiwatch или через SIDE-монитор;
-     * погашенный чип не трогаем вообще. */
+    /* We listen to the inactive tract only in multiwatch through SIDE-monitor;
+     * We don’t touch the chip at all.. */
     if (!s_hf_active && !s_mw && !s_monitor[i] && i != gActiveVfo)
       continue;
     if (s_bk_off[i])
       continue;
-    /* sql_open/monitor — у тракта, который слушаем; аппаратный флаг — у
-     * физического чипа i (в КВ слушаем RX0, настройки — активного VFO). */
+    /* sql_open/monitor — pathway, listener; hardware-flag — at
+     * chip i (into HF listen RX0, setup — active VFO). */
     uint8_t cfg = s_hf_active ? gActiveVfo : i;
-    bool open = s_monitor[cfg] ||
-                (gVfo[cfg].sql_open && s_sql_rx[i] && s_rx_css_open[i]);
+    bool open = s_monitor[cfg] || (gVfo[cfg].sql_open && s_sql_rx[i]);
     if (s_af_valid[i] && s_af_open[i] == open)
       continue;
     if (open)
@@ -589,17 +492,17 @@ static void squelch_update_af(void) {
   RADIO_RefreshAudio();
 }
 
-/* Полная настройка обоих трактов с учётом КВ-режима. */
+/* Complete adjustment of both paths taking into account HF-regime. */
 static void radio_apply(void) {
   if (s_tx_active)
     return;
 
-  /* Ручной выбор RF-фильтра убран: фильтр всегда по частоте. */
+  /* Manual selection RF-filter: filter always by frequency. */
   gVfo[0].filter = RADIO_ScanFilter(0, gVfo[0].f10);
   gVfo[1].filter = RADIO_ScanFilter(1, gVfo[1].f10);
 
   Vfo *act = &gVfo[gActiveVfo];
-  /* FM-вещание 87..108 МГц принимает RDA5807 (BK4819 при этом глушим). */
+  /* FM-broadcasting 87..108 MHz accept RDA5807 (BK4819 numb). */
   bool want_rda = act->f10 >= RDA5807_F10_MIN &&
                   act->f10 <= RDA5807_F10_MAX && act->mod == RADIO_MOD_FM;
   s_rda_band = want_rda;
@@ -613,12 +516,12 @@ static void radio_apply(void) {
       debug_hex("[hf] lo_f10", act->f10 + s_hf_if_f10);
     apply_hf(act->f10);
     s_hf_active = true;
-    /* RX1 — гетеродин в TX, своего аудио у него нет. */
+    /* RX1 — heterodyne TX, He doesn't have his own audio.. */
     s_af_open[1] = false;
     s_af_valid[1] = false;
   } else {
     if (s_hf_active) {
-      /* Выход из КВ: вернуть RX1 из TX в приём. */
+      /* Exit HF: return RX1 from TX reception. */
       BK4819_SelectReceiver(1);
       BK4819_WriteRegister(BK4819_REG_36, 0x0000);
       BK4819_RX_TurnOn();
@@ -632,21 +535,21 @@ static void radio_apply(void) {
     }
     apply_rx(0);
     apply_rx(1);
-    /* REG_33 — после apply_rx: только что погашенные тракты уже в s_bk_off,
-     * и их PIN-диоды/питания не включаются зря. */
+    /* REG_33 — later apply_rx: The newly-extinguished tracts are already in s_bk_off,
+     * and PIN-diodes/food is not included. */
     apply_frontend();
   }
   BK4819_SelectReceiver(gActiveVfo);
 
-  /* AF по шумодаву (как k1-fw): открыт только при sql_open и аппаратном
-   * открытии. Без multiwatch неактивный тракт глушим. Валидность сбрасываем
-   * и применяем сейчас; дальше RADIO_Poll пересинхронизирует по свежему
-   * флагу REG_0C. */
+  /* AF noiselessly (how k1-fw): open-ended sql_open hardware
+   * opening. No multiwatch silencer. Validity dropped
+   * and apply now; further RADIO_Poll oversynchronize
+   * flag REG_0C. */
   s_af_valid[0] = s_af_valid[1] = false;
   if (!s_mw) {
     uint8_t other = gActiveVfo ^ 1u;
-    /* SIDE-монитор неактивного тракта оставляем открытым (он же включил
-     * чип в rx_required), иначе короткое нажатие SIDE не даёт звука. */
+    /* SIDE-Inactive track monitor left open (He turned it on.
+     * chip rx_required), shortcut SIDE noiseless. */
     if (!s_monitor[other])
       audio_gate_close(other);
   }
@@ -664,11 +567,6 @@ void RADIO_Init(void) {
   s_bk_off[0] = s_bk_off[1] = false;
   s_monitor[0] = s_monitor[1] = false;
   s_rx_force = 0;
-  for (uint8_t i = 0; i < 2u; i++) {
-    s_rx_css[i] = (RadioCss){RADIO_CSS_OFF, 0};
-    s_tx_css[i] = (RadioCss){RADIO_CSS_OFF, 0};
-    s_rx_css_open[i] = true;
-  }
   RDA5807_Init();
 
   BK4819_InitReceiver(0);
@@ -678,7 +576,7 @@ void RADIO_Init(void) {
 
   hf_cal_init();
 
-  /* VFO A (RX0): 434 МГц, фильтр 430. */
+  /* VFO A (RX0): 434 MHz, filter 430. */
   gVfo[0].f10 = 434u * MHZ;
   gVfo[0].filter = RF_430;
   gVfo[0].mod = RADIO_MOD_FM;
@@ -688,7 +586,7 @@ void RADIO_Init(void) {
   gVfo[0].sql_value = 4;
   gVfo[0].sql_open = true;
 
-  /* VFO B (RX1): 145 МГц, фильтр 150. */
+  /* VFO B (RX1): 145 MHz, filter 150. */
   gVfo[1].f10 = 145u * MHZ;
   gVfo[1].filter = RF_150;
   gVfo[1].mod = RADIO_MOD_FM;
@@ -707,14 +605,6 @@ void RADIO_Restore(const Vfo *a, const Vfo *b, uint8_t active) {
   gVfo[1] = *b;
   for (uint8_t i = 0; i < 2u; i++) {
     Vfo *v = &gVfo[i];
-    uint32_t css = css_restore_pair(v);
-    s_rx_css[i] = css_restore_value((uint16_t)(css & CSS_SAVE_VALUE_MASK));
-    s_tx_css[i] =
-        css_restore_value((uint16_t)((css >> 9) & CSS_SAVE_VALUE_MASK));
-    v->filter &= 0x07u;
-    v->mod &= 0x03u;
-    v->bw &= 0x0Fu;
-    v->step &= 0x0Fu;
     if (v->f10 > F10_MAX)
       v->f10 = (i == 0u) ? 434u * MHZ : 145u * MHZ;
     if (v->mod >= RADIO_MOD_COUNT)
@@ -728,30 +618,14 @@ void RADIO_Restore(const Vfo *a, const Vfo *b, uint8_t active) {
     if (v->sql_value > 11u)
       v->sql_value = 4u;
     v->filter = RADIO_ScanFilter(i, v->f10);
-    /* sql_open не сохраняется: в обычном VFO шумодав всегда включён (AF
-     * приоткрывается аппаратным флагом REG_0C). false здесь оставлял звук
-     * заглушённым после загрузки настроек, хотя LED/RSSI-бар показывали
-     * открытый шумодав. */
+    /* sql_open persistence: conventionally VFO noisy (AF
+     * feathered REG_0C). false left a sound here
+     * plugged-in, though LED/RSSI-bar showed
+     * noisemaker. */
     v->sql_open = true;
   }
   gActiveVfo = active < 2u ? active : 0u;
   RADIO_Apply();
-}
-
-void RADIO_SaveVfo(uint8_t vfo, Vfo *out) {
-  if (vfo > 1u || !out)
-    return;
-
-  *out = gVfo[vfo];
-  const uint32_t css = css_save_pair(vfo);
-  out->filter =
-      (uint8_t)((out->filter & 0x07u) | ((css & 0x1Fu) << 3));
-  out->mod =
-      (uint8_t)((out->mod & 0x03u) | (((css >> 5) & 0x3Fu) << 2));
-  out->bw =
-      (uint8_t)((out->bw & 0x0Fu) | (((css >> 11) & 0x0Fu) << 4));
-  out->step =
-      (uint8_t)((out->step & 0x0Fu) | (((css >> 15) & 0x07u) << 4));
 }
 
 void RADIO_Apply(void) { radio_apply(); }
@@ -778,16 +652,16 @@ void RADIO_NextStep(int8_t dir) {
       v->f10 -= step;
   }
 
-  /* Переход в другой диапазон — подхватываем его шаг по умолчанию
-   * (внутри диапазона шаг остаётся выбранным через V/M). */
+  /* Transition to another range — We take his step by default.
+   * (within the range, the step remains selected through V/M). */
   int8_t new_band = band_for_freq(v->f10);
   if (new_band >= 0 && new_band != old_band)
     v->step = BANDS[new_band].step;
 
-  /* Лёгкая перестройка: полный radio_apply() нужен только при смене тракта
-   * (BK/RDA/КВ). Фильтр переднего плана переключает сам RADIO_VfoTune и
-   * только когда он реально меняется — без перезаписи AF/модуляции и
-   * лишних щелчков. */
+  /* Easy restructuring: complete radio_apply() You only need to change the path.
+   * (BK/RDA/HF). The foreground filter switches itself RADIO_VfoTune and
+   * Only when it really changes. — unrecorded AF/modulation
+   * snap. */
   bool new_rda_band = v->f10 >= RDA5807_F10_MIN &&
                       v->f10 <= RDA5807_F10_MAX && v->mod == RADIO_MOD_FM;
   bool new_hf = is_hf_active();
@@ -798,7 +672,7 @@ void RADIO_NextStep(int8_t dir) {
   }
   if (new_hf) {
     apply_hf(v->f10);
-    /* SetModulation(AM) снова открыл AF — возвращаем шумодавный gate. */
+    /* SetModulation(AM) opened AF — return gate. */
     s_af_valid[0] = false;
     squelch_update_af();
   } else if (new_rda_band) {
@@ -828,7 +702,7 @@ void RADIO_NextFilter(int8_t dir) {
     idx = (uint8_t)((idx + n - 1u) % n);
 
   gVfo[gActiveVfo].filter = list[idx];
-  /* Kлючи RX0 влияют и на RX1 (общее питание RXV), поэтому обновляем оба. */
+  /* Kwells RX0 influence RX1 (meal RXV), That's why we update both. */
   radio_apply();
   SAVE_MarkDirty();
 }
@@ -905,57 +779,9 @@ void RADIO_SetGainIndex(uint8_t idx) {
   SAVE_MarkDirty();
 }
 
-RadioCss RADIO_GetRxCss(uint8_t vfo) {
-  return vfo <= 1u ? s_rx_css[vfo] : (RadioCss){RADIO_CSS_OFF, 0};
-}
-
-RadioCss RADIO_GetTxCss(uint8_t vfo) {
-  return vfo <= 1u ? s_tx_css[vfo] : (RadioCss){RADIO_CSS_OFF, 0};
-}
-
-static bool css_valid(RadioCss css) {
-  switch (css.type) {
-  case RADIO_CSS_OFF:
-    return true;
-  case RADIO_CSS_CTCSS:
-    return css.code < CSS_CTCSS_COUNT;
-  case RADIO_CSS_DCS:
-  case RADIO_CSS_DCS_INVERTED:
-    return css.code < CSS_DCS_COUNT;
-  default:
-    return false;
-  }
-}
-
-bool RADIO_SetRxCss(uint8_t vfo, RadioCss css) {
-  if (vfo > 1u || !css_valid(css))
-    return false;
-  if (css.type == RADIO_CSS_OFF)
-    css.code = 0;
-  if (s_rx_css[vfo].type == css.type && s_rx_css[vfo].code == css.code)
-    return true;
-  s_rx_css[vfo] = css;
-  s_rx_css_open[vfo] = css.type == RADIO_CSS_OFF;
-  radio_apply();
-  SAVE_MarkDirty();
-  return true;
-}
-
-bool RADIO_SetTxCss(uint8_t vfo, RadioCss css) {
-  if (vfo > 1u || !css_valid(css))
-    return false;
-  if (css.type == RADIO_CSS_OFF)
-    css.code = 0;
-  if (s_tx_css[vfo].type == css.type && s_tx_css[vfo].code == css.code)
-    return true;
-  s_tx_css[vfo] = css;
-  SAVE_MarkDirty();
-  return true;
-}
-
 void RADIO_NextReceiver(void) {
   gActiveVfo = (uint8_t)(1u - gActiveVfo);
-  /* Смена активного VFO может включать/выключать КВ-режим. */
+  /* Change of active VFO include/switch off HF-regime. */
   radio_apply();
   SAVE_MarkDirty();
 }
@@ -963,20 +789,70 @@ void RADIO_NextReceiver(void) {
 void RADIO_ToggleSquelch(uint8_t i) {
   if (i > 1u)
     return;
-  /* SIDE1/SIDE2 — монитор: форс-открытие AF тракта (как gMonitorMode в
-   * k1-fw), чтобы шумодав гарантированно открывался даже без сигнала. */
+  /* SIDE1/SIDE2 — monitor: force-discovery AF path (how gMonitorMode into
+   * k1-fw), The noise maker is guaranteed to open even without a signal.. */
   s_monitor[i] = !s_monitor[i];
   radio_apply();
 }
 
+bool RADIO_TuneTo(uint32_t f10) {
+  if (f10 > F10_MAX)
+    return false;
+  int8_t band = band_for_freq(f10);
+  if (band < 0)
+    return false;
+
+  Vfo *v = &gVfo[gActiveVfo];
+  v->f10 = f10;
+  v->mod = BANDS[band].mod;
+  v->bw = BANDS[band].bw;
+  v->step = BANDS[band].step;
+  radio_apply();
+  SAVE_MarkDirty();
+  return true;
+}
+
+RadioTxMode RADIO_TxMode(void) { return s_tx_mode; }
+
+void RADIO_SetTxMode(uint8_t mode) {
+  s_tx_mode = mode < RADIO_TX_MODE_COUNT ? (RadioTxMode)mode
+                                         : RADIO_TX_MODE_DE_HAM;
+}
+
+const char *RADIO_TxModeName(uint8_t mode) {
+  static const char *const names[RADIO_TX_MODE_COUNT] = {
+      "DE HAM", "PMR446", "Freenet", "Off"};
+  return mode < RADIO_TX_MODE_COUNT ? names[mode] : names[RADIO_TX_MODE_DE_HAM];
+}
+
+static bool tx_in_range(uint32_t f10, uint32_t low_f10, uint32_t high_f10) {
+  const uint32_t guard = 1000u; /* 10 kHz emission guard */
+  return f10 >= low_f10 + guard && f10 <= high_f10 - guard;
+}
+
+static bool tx_on_channel_grid(uint32_t f10, uint32_t first_f10,
+                               uint32_t last_f10) {
+  const uint32_t channel_step_f10 = 1250u; /* 12.5 kHz */
+  return f10 >= first_f10 && f10 <= last_f10 &&
+         (f10 - first_f10) % channel_step_f10 == 0u;
+}
+
 bool RADIO_TxFrequencyAllowed(uint32_t f10) {
-  const uint32_t edge_guard_f10 = 1000u; /* 10 kHz emission guard */
-  return (f10 >= 28u * MHZ + edge_guard_f10 &&
-          f10 <= 297u * (MHZ / 10u) - edge_guard_f10) ||
-         (f10 >= 144u * MHZ + edge_guard_f10 &&
-          f10 <= 146u * MHZ - edge_guard_f10) ||
-         (f10 >= 430u * MHZ + edge_guard_f10 &&
-          f10 <= 440u * MHZ - edge_guard_f10);
+  switch (s_tx_mode) {
+  case RADIO_TX_MODE_DE_HAM:
+    return tx_in_range(f10, 28u * MHZ, 297u * (MHZ / 10u)) ||
+           tx_in_range(f10, 144u * MHZ, 146u * MHZ) ||
+           tx_in_range(f10, 430u * MHZ, 440u * MHZ) ||
+           tx_on_channel_grid(f10, 44600625u, 44619375u);
+  case RADIO_TX_MODE_PMR446:
+    return tx_on_channel_grid(f10, 44600625u, 44619375u);
+  case RADIO_TX_MODE_FREENET:
+    return tx_on_channel_grid(f10, 14902500u, 14911250u);
+  case RADIO_TX_MODE_DISABLED:
+  case RADIO_TX_MODE_COUNT:
+  default:
+    return false;
+  }
 }
 
 bool RADIO_TxStart(void) {
@@ -990,7 +866,6 @@ bool RADIO_TxStart(void) {
     return false;
 
   s_tx_receiver = gActiveVfo;
-
   if (s_rda_active) {
     RDA5807_Sleep();
     s_rda_active = false;
@@ -1013,8 +888,8 @@ bool RADIO_TxStart(void) {
 
   uint8_t saved_filter = gVfo[0].filter;
   gVfo[0].filter = RADIO_ScanFilter(0, v->f10);
-  uint16_t tx_gpio = (uint16_t)(rx0_bits() | B(1)); /* TK11 5T_EN */
   apply_frontend();
+  uint16_t tx_gpio = (uint16_t)(rx0_bits() | B(1)); /* 5T_EN */
   gVfo[0].filter = saved_filter;
 
   uint8_t other = s_tx_receiver ^ 1u;
@@ -1030,9 +905,8 @@ bool RADIO_TxStart(void) {
   BK4819_SetFilterBandwidth((BK4819_FilterBandwidth_t)v->bw);
   BK4819_TuneTo(v->f10, false);
   BK4819_PrepareTransmit();
-  css_apply_tx(gActiveVfo);
   delay_ms(10);
-  /* Use minimum PA bias until TK11 TX calibration is available. */
+  /* Bias 0 is the minimum until this board's TX power is calibrated. */
   BK4819_SetupPowerAmplifier(0, v->f10);
   delay_ms(5);
 
@@ -1043,6 +917,7 @@ bool RADIO_TxStart(void) {
   delay_ms(10);
   BK4819_SelectReceiver(s_tx_receiver);
 
+  RXLED_SetTx(true);
   s_tx_active = true;
   return true;
 }
@@ -1061,27 +936,11 @@ void RADIO_TxStop(void) {
   BK4819_WriteRegister(BK4819_REG_36, 0);
   BK4819_TurnsOffTones_TurnsOnRX();
   s_tx_active = false;
+  RXLED_SetTx(false);
   radio_apply();
 }
 
 bool RADIO_TxActive(void) { return s_tx_active; }
-
-bool RADIO_TuneTo(uint32_t f10) {
-  if (f10 > F10_MAX)
-    return false;
-  int8_t band = band_for_freq(f10);
-  if (band < 0)
-    return false;
-
-  Vfo *v = &gVfo[gActiveVfo];
-  v->f10 = f10;
-  v->mod = BANDS[band].mod;
-  v->bw = BANDS[band].bw;
-  v->step = BANDS[band].step;
-  radio_apply();
-  SAVE_MarkDirty();
-  return true;
-}
 
 void RADIO_ToggleRssiUpdates(void) {
   s_rssi_updates = !s_rssi_updates;
@@ -1105,8 +964,8 @@ void RADIO_SetMultiwatch(bool on) {
   SAVE_MarkDirty();
 }
 
-/* Панорама измеряет неактивным трактом при выключенном multiwatch: держим
- * его включённым, пока экран открыт. */
+/* The panorama measures an inactive path when turned off multiwatch: hold
+ * switched on, while the screen is open. */
 void RADIO_ForceReceiver(uint8_t i, bool on) {
   if (i > 1u)
     return;
@@ -1116,7 +975,7 @@ void RADIO_ForceReceiver(uint8_t i, bool on) {
     s_rx_force &= (uint8_t)~(1u << i);
 }
 
-/* Погашен ли тракт по REG_30 (0 = BK4819_Idle). */
+/* Whether the tract is extinguished REG_30 (0 = BK4819_Idle). */
 bool RADIO_ReceiverOn(uint8_t i) { return i <= 1u && !s_bk_off[i]; }
 
 uint16_t RADIO_ReceiverReg30(uint8_t i) {
@@ -1149,35 +1008,30 @@ void RADIO_Poll(void) {
     s_noise_raw[0] = BK4819_GetNoise();
     s_glitch_raw[0] = BK4819_GetGlitch();
     s_sql_rx[0] = BK4819_IsSquelchOpen();
-    s_rx_css_open[0] = s_hf_active ? true : css_detected(0);
   } else {
-    /* Погашенный (REG_30=0) чип ничего осмысленного не отдаёт. */
+    /* Repaid (REG_30=0) The chip doesn't make sense.. */
     s_rssi_raw[0] = 0;
     s_noise_raw[0] = 0;
     s_glitch_raw[0] = 0;
     s_sql_rx[0] = false;
-    s_rx_css_open[0] = false;
   }
   if (s_hf_active) {
-    /* RX1 в КВ-режиме передаёт (LO), своих RSSI/noise/glitch/шумодава нет. */
+    /* RX1 into HF-transmitter (LO), their own RSSI/noise/glitch/noisy. */
     s_rssi_raw[1] = s_rssi_raw[0];
     s_noise_raw[1] = s_noise_raw[0];
     s_glitch_raw[1] = s_glitch_raw[0];
     s_sql_rx[1] = s_sql_rx[0];
-    s_rx_css_open[1] = true;
   } else if (rx_required(1)) {
     BK4819_SelectReceiver(1);
     s_rssi_raw[1] = BK4819_GetRSSI();
     s_noise_raw[1] = BK4819_GetNoise();
     s_glitch_raw[1] = BK4819_GetGlitch();
     s_sql_rx[1] = BK4819_IsSquelchOpen();
-    s_rx_css_open[1] = css_detected(1);
   } else {
     s_rssi_raw[1] = 0;
     s_noise_raw[1] = 0;
     s_glitch_raw[1] = 0;
     s_sql_rx[1] = false;
-    s_rx_css_open[1] = false;
   }
   if (s_rda_active) {
     uint16_t r = RDA5807_Rssi();
@@ -1188,7 +1042,7 @@ void RADIO_Poll(void) {
     }
   }
   BK4819_SelectReceiver(gActiveVfo);
-  /* Открытие AF по свежему флагу шумодава (k1-fw-логика). */
+  /* Opening AF fresh-flag (k1-fw-logic). */
   squelch_update_af();
   bool sq_open = RADIO_SquelchOpen(gActiveVfo);
   RXLED_Set(sq_open);
@@ -1196,7 +1050,7 @@ void RADIO_Poll(void) {
   RADIO_RefreshAudio();
 }
 
-/* --- Сканер: быстрые операции с отдельным трактом ----------------------- */
+/* --- Scanner.: single-track operation ----------------------- */
 
 void RADIO_VfoAutoFilter(uint8_t vfo, uint32_t f10) {
   if (vfo > 1u)
@@ -1208,16 +1062,16 @@ void RADIO_VfoTune(uint8_t vfo, uint32_t f10) {
   if (vfo > 1u)
     return;
   gVfo[vfo].f10 = f10;
-  /* Автофильтр переднего плана — здесь, на самой глубокой перестройке:
-   * сканер/анализатор/панорама больше не считают его сами. Запись REG_33
-   * внутри RADIO_VfoSetFilter происходит только при смене фильтра. */
+  /* Foreground autofilter — here, most profoundly:
+   * scanner/analyzer/The panorama is no longer considered by itself.. Recording. REG_33
+   * inside RADIO_VfoSetFilter This only happens when the filter is changed.. */
   RADIO_VfoAutoFilter(vfo, f10);
   BK4819_SelectReceiver(vfo);
-  /* BK4819 требует импульс VCO-калибровки (REG_30) на КАЖДОЙ перестройке:
-   * после SetFrequency без него PLL остаётся на старой калибровке и тракт
-   * глохнет уже при уходе на 0.2 МГц (проверено на 432→432.2: RSSI 95
-   * вместо 193, даже через 0.5 с). Раньше здесь был только SetFrequency
-   * ради скорости — из-за этого УВЧ-скан не видел сигналы. */
+  /* BK4819 impulse VCO-calibration (REG_30) on every adjustment:
+   * later SetFrequency without PLL remains on the old calibration and path
+   * He's dead when he's gone. 0.2 MHz (tested 432→432.2: RSSI 95
+   * instead 193, through 0.5 on). It was just here before. SetFrequency
+   * speed — from-for RF-scan didn't see the signals. */
   BK4819_TuneTo(f10, false);
 }
 
@@ -1235,8 +1089,8 @@ void RADIO_VfoSetFilter(uint8_t vfo, uint8_t filter) {
   if (vfo > 1u || filter >= RF_COUNT || gVfo[vfo].filter == filter)
     return;
   gVfo[vfo].filter = filter;
-  /* REG_33 общий для обоих чипов (питание RXV и PIN-диоды): переписываем оба,
-   * а затем возвращаемся на нужный тракт. Частоты не трогаем. */
+  /* REG_33 common (nutrition RXV and PIN-diodes): copy both,
+   * And then we go back to the right path.. Don't touch the frequencies.. */
   apply_frontend();
   BK4819_SelectReceiver(vfo);
 }
@@ -1271,13 +1125,13 @@ void RADIO_VfoMeasure(uint8_t vfo, uint16_t *rssi, uint8_t *noise,
 }
 
 void RADIO_ScanPrepare(void) {
-  /* Сканеру нужны два независимых BK-тракта: RDA5807 гасим (в т.ч. если он
-   * остался включён прямым тестом из консоли). */
+  /* The scanner needs two independent scanners. BK-path: RDA5807 hasim (n.?. if
+   * remained on direct test from the console). */
   RDA5807_Sleep();
   s_rda_active = false;
   s_rda_band = false;
-  /* Из КВ-режима RX1 мог остаться в TX (гетеродин). Сканеру нужны два
-   * независимых приёмника, поэтому принудительно возвращаем RX1 в RX. */
+  /* From HF-regime RX1 could have stayed TX (heterodyne). The scanner needs two.
+   * independent receiver, That is why we are forced to return RX1 into RX. */
   if (s_hf_active) {
     BK4819_SelectReceiver(1);
     BK4819_WriteRegister(BK4819_REG_36, 0x0000);
@@ -1286,7 +1140,7 @@ void RADIO_ScanPrepare(void) {
   }
   for (uint8_t i = 0; i < 2u; i++) {
     BK4819_SelectReceiver(i);
-    /* Активный BK мог быть погашен в FM-вещании — вернуть в RX. */
+    /* Active. BK may have been repaid in FM-broadcasting — return RX. */
     if (s_bk_off[i]) {
       BK4819_RX_TurnOn();
       s_bk_off[i] = false;
@@ -1297,7 +1151,7 @@ void RADIO_ScanPrepare(void) {
     audio_gate_close(i);
   }
   BK4819_SelectReceiver(0);
-  /* Оба тракта разбужены — теперь фронтенд можно включать полностью. */
+  /* Both tracts are awake. — Now the frontend can be fully included.. */
   apply_frontend();
   RADIO_RefreshAudio();
 }
@@ -1316,17 +1170,17 @@ void RADIO_ApplyBand(uint32_t f10, uint8_t step_idx) {
 }
 
 uint8_t RADIO_ScanFilter(uint8_t vfo, uint32_t f10) {
-  /* Автофильтр по частоте для каждого тракта.
-   * RX0 умеет только 150/430, причём F430 (широкий ФНЧ) на этой плате
-   * выигрывает у узкого F150 почти везде: F150 без калибровки варикапов
-   * даёт провал на 145 и режет 18..118. Поэтому RX0 — всегда F430
-   * (для КВ <18 МГц биты REG_33 всё равно задаёт apply_hf()). */
+  /* Autofilter by frequency for each path.
+   * RX0 can only 150/430, though F430 (wide low-pass filter) on this board
+   * win F150 nearly everywhere: F150 varicapian
+   * fails 145 cut 18..118. Therefore RX0 — always F430
+   * (for HF <18 MHz bit REG_33 anyway apply_hf()). */
   if (vfo == 0u)
     return RF_430;
 
-  /* RX1 (BK4819N) — полный набор. Границы сняты генератором tinySA
-   * (FM, -75 дБм на входе, RSSI после VCO-калибровки): 600 лучше всего
-   * держит 32..255, 50 — 255..590, 600 — 590..760, 800 — 760..900,
+  /* RX1 (BK4819N) — complete. Boundaries removed by generator tinySA
+   * (FM, -75 dBm doorway, RSSI later VCO-calibration): 600 best
+   * keeper 32..255, 50 — 255..590, 600 — 590..760, 800 — 760..900,
    * 50 — 900..1150, 800 — 1150..1300. */
   if (f10 < 1800u * KHZ)
     return RF_SW_MW;

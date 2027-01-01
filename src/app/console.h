@@ -1,9 +1,9 @@
 #ifndef APP_CONSOLE_H
 #define APP_CONSOLE_H
 
-/* Текстовые команды по отладочному UART (115200 8N1, RX = A24).
- * CONSOLE_Init() вызывать после keyboard_init(), который возвращает A24
- * в GPIO; иначе приём не заработает. */
+/* Textual debugging commands UART (115200 8N1, RX = A24).
+ * CONSOLE_Init() postulate keyboard_init(), returner A24
+ * into GPIO; Otherwise it won't work.. */
 void CONSOLE_Init(void);
 void CONSOLE_Poll(void);
 

@@ -18,17 +18,17 @@ bool POWER_DpllOff(void) {
   if (ClkModuleClkSelGet() == 0u)
     return true;
 
-  /* BuartInit() при DPLL считает делитель от 96 МГц. Просим 230400: делитель
-   * получится вдвое меньше, и после перехода на RC48 (~48 МГц) на линии
-   * останутся те же 115200. Калибровку RC (ClkUseOsc32kCheckRc48m/
-   * RC48MHzTrimBy1MHz) не трогаем — на этом железе она виснет. */
+  /* BuartInit() upon DPLL divider 96 MHz. Please. 230400: divider
+   * It's half the size., and after the transition RC48 (~48 MHz) line
+   * will remain 115200. Calibration RC (ClkUseOsc32kCheckRc48m/
+   * RC48MHzTrimBy1MHz) touchlessly — It hangs on this iron.. */
   BuartInit(230400, 8, 0, 1);
 
-  /* Прерывания выключены на время смены источника: между switch и div1
-   * ядро коротко работает на RC48/2, и таймерам нельзя тикать с другим
-   * делителем. После div1 снова 48 МГц. */
+  /* Interrupts turned off during source change: between switch and div1
+   * the nucleus runs short on RC48/2, and timers can't be ticked with another
+   * divider. After div1 again 48 MHz. */
   uint32_t pm = irq_save();
-  ClkSwitchDpllToRc(); /* FSHC -> sysclk, DPLL выключен в тактировании */
+  ClkSwitchDpllToRc(); /* FSHC -> sysclk, DPLL switched off */
   ClkModuleDivSet(1u);
   ClkDpllClose();
   irq_restore(pm);
@@ -36,7 +36,7 @@ bool POWER_DpllOff(void) {
   debug_rx_init();
 
   if (ClkModuleClkSelGet() != 0u) {
-    /* Переключение не удалось — вернуть прежние 115200 при DPLL. */
+    /* Switching failed — return 115200 upon DPLL. */
     BuartInit(115200, 8, 0, 1);
     debug_rx_init();
     return false;

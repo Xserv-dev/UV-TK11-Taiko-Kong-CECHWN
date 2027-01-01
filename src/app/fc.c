@@ -12,22 +12,22 @@
 #include "radio.h"
 #include "test.h"
 
-/* FC — частотомер на аппаратном счётчике BK4819 (REG_32) с разделением
- * работы между двумя разными чипами:
- *   RX0 = U201 BK4829 (REG_00=0x4829) — аппаратный счётчик частоты
- *        (SetScanFrequency + EnableFrequencyScanEx2), как в k1-fw;
- *   RX1 = U200 BK4819N (REG_00=0x4839) — подтверждение и прослушивание.
- * На 0x4839 скан-движок счётчика не завершается (REG_0D бит15 остаётся 1),
- * поэтому второй приёмник не считает частоту, а независимо проверяет
- * найденную: настраивается на неё и сравнивает RSSI с отстройкой +200 кГц.
- * Подтверждённый кандидат (REQUIRED_HITS попаданий подряд в пределах
- * HIT_TOL) останавливает счётчик, RX1 слушает станцию по шумодаву
- * (noise/glitch), находка пишется в loot. Пропал сигнал — счётчик снова
- * взводится. Результат (при включённой привязке, короткая 4) округляется
- * до шага диапазона. */
+/* FC — frequency-meter BK4819 (REG_32) split
+ * work between two different chips:
+ *   RX0 = U201 BK4829 (REG_00=0x4829) — radiometer
+ *        (SetScanFrequency + EnableFrequencyScanEx2), like k1-fw;
+ *   RX1 = U200 BK4819N (REG_00=0x4839) — confirmation and listening.
+ * Nana 0x4839 scan-counter-engine (REG_0D bit15 remains 1),
+ * So the second receiver doesn't count the frequency., independently verify
+ * found: And then you tune in and compare it. RSSI retrofitted +200 kHz.
+ * Confirmed candidate (REQUIRED_HITS lineage
+ * HIT_TOL) stops, RX1 listening to the station
+ * (noise/glitch), find loot. Missing signal — counter
+ * cocking. The result (binding, short 4) rounded
+ * step-by-step. */
 
 #define REQUIRED_HITS 2u
-#define HIT_TOL 300u      /* 3 кГц, f10 */
+#define HIT_TOL 300u      /* 3 kHz, f10 */
 #define HANG_MS 800u
 #define HOLD_MAX_MS 30000u
 #define MON_CLOSE_MS 150u
@@ -35,35 +35,35 @@
 #define SCREEN_MS 200u
 #define NOISE_MAX 52u
 #define GLITCH_MAX 55u
-#define FC_HZ 0x244u /* порог счётчика REG_32 (как в s0v4/k1-fw) */
+#define FC_HZ 0x244u /* counterpoint REG_32 (like s0v4/k1-fw) */
 #define FC_FM_LO (87u * MHZ)
 #define FC_FM_HI (108u * MHZ)
 #define FC_FMAX (1300u * MHZ)
 
-#define RX_CNT 0u /* приёмник-счётчик (BK4829) */
-#define RX_LIS 1u /* приёмник-подтверждение/прослушивание (BK4819N) */
+#define RX_CNT 0u /* receiver-counter (BK4829) */
+#define RX_LIS 1u /* receiver-confirmation/listening (BK4819N) */
 
 static struct {
   bool active;
-  bool snap;     /* привязка результата к шагу диапазона */
-  uint8_t speed; /* 0..3 -> 200/400/800/1600 мс */
-  bool scanning; /* счётчик RX0 взведён */
+  bool snap;     /* range-step */
+  uint8_t speed; /* 0..3 -> 200/400/800/1600 ms */
+  bool scanning; /* counter RX0 raised */
   uint8_t hits;
   uint32_t lastHit;
-  uint32_t freq; /* последняя частота от счётчика */
+  uint32_t freq; /* last-frequency */
   bool holding;
-  uint32_t holdFreq; /* привязанная частота находки */
-  uint16_t rssi;     /* RSSI на RX1 */
-  uint16_t offRssi;  /* RSSI на отстройке */
+  uint32_t holdFreq; /* find-frequency */
+  uint16_t rssi;     /* RSSI on RX1 */
+  uint16_t offRssi;  /* RSSI build-up */
   uint8_t noise;
   uint8_t glitch;
   uint32_t holdAt, closeAt, resumeAt, settleAt;
   uint32_t screenAt, lastPoll, scanReadyAt;
   bool dirty;
-  uint8_t cntMode; /* отладка: способ инициализации счётчика RX0 */
-  uint32_t cntLo;  /* отладка: LO счётчика */
-  uint8_t cntFilter; /* отладка: RF-фильтр счётчика (0 = авто) */
-  uint16_t hz;       /* отладка: порог счётчика REG_32 */
+  uint8_t cntMode; /* debugging: counter-initialization RX0 */
+  uint32_t cntLo;  /* debugging: LO counter */
+  uint8_t cntFilter; /* debugging: RF-counter (0 = motorcar) */
+  uint16_t hz;       /* debugging: counterpoint REG_32 */
 } s_fc;
 
 static Vfo s_saved[2];
@@ -82,9 +82,9 @@ static const char *fc_state(void) {
 }
 
 static bool valid_freq(uint32_t f) {
-  if (f < 18u * MHZ || f > FC_FMAX) /* ниже 18 МГц — КВ-апконвертер, не сюда */
+  if (f < 18u * MHZ || f > FC_FMAX) /* below 18 MHz — HF-upconverter, not */
     return false;
-  if (f >= FC_FM_LO && f <= FC_FM_HI) /* FM-вещание — мусор */
+  if (f >= FC_FM_LO && f <= FC_FM_HI) /* FM-broadcasting — rubbish */
     return false;
   return !LOOT_IsSkipped(f, HIT_TOL, false);
 }
@@ -105,29 +105,29 @@ static void start_counter(void) {
   BK4819_SelectReceiver(RX_CNT);
   uint32_t lo = s_fc.cntLo ? s_fc.cntLo : 145u * MHZ;
   switch (s_fc.cntMode) {
-  case 1: /* как s0v4 (BK4819): tune + enable, без SetScanFrequency */
+  case 1: /* how s0v4 (BK4819): tune + enable, without SetScanFrequency */
     RADIO_VfoTune(RX_CNT, lo);
     BK4819_SelectReceiver(RX_CNT);
     break;
-  case 2: /* только enable (чип уже настроен) */
+  case 2: /* only enable (chipset) */
     break;
-  case 3: /* SetFrequency + REG_51, без VCO/RX_TurnOn */
+  case 3: /* SetFrequency + REG_51, without VCO/RX_TurnOn */
     BK4819_SetFrequency(lo);
     BK4819_WriteRegister(0x51, 0x6F3F);
     break;
-  default: /* 0: как k1-fw (BK4829): SetScanFrequency */
+  default: /* 0: how k1-fw (BK4829): SetScanFrequency */
     BK4819_SetScanFrequency(lo);
     break;
   }
-  /* AFC обязательно выключить: SetModulation(FM) сбрасывает AFC_DIS и AFC
-   * уводит PLL от сигнала — счётчик/подтверждение врут (как в k1-fw). */
+  /* AFC turn off: SetModulation(FM) drop off AFC_DIS and AFC
+   * lead PLL signal — counter/lie-proof (like k1-fw). */
   BK4819_SetAFC(0);
   BK4819_EnableFrequencyScanEx2(
       (FreqScanTime)(s_fc.speed > 3u ? 3u : s_fc.speed),
       s_fc.hz ? s_fc.hz : FC_HZ);
   s_fc.scanning = true;
-  /* Счётчик BK ловит собственные помехи от SPI/дисплея: во время развёртки
-   * (200<<speed мс) не дёргаем шину и не перерисовываем экран. */
+  /* Counter. BK catches its own interference SPI/display: during sweep
+   * (200<<speed ms) Do not pull the tire and do not redraw the screen. */
   s_fc.scanReadyAt =
       systick_ms() + (200u << (s_fc.speed > 3u ? 3u : s_fc.speed)) + 80u;
 }
@@ -139,11 +139,11 @@ static void stop_counter(void) {
   s_fc.scanning = false;
 }
 
-/* Подтверждение несущей на втором приёмнике (RX1): RSSI на найденной
- * частоте должен быть заметно выше, чем на 200 кГц в стороне. */
-/* Подтверждение несущей на втором приёмнике (RX1): по шумодаву BK на
- * найденной частоте (noise/glitch). RSSI-дельта на/вне частоты при сильном
- * сигнале разваливается (юбка/перегруз), а шумодав устойчив. */
+/* Confirmation of the carrier on the second receiver (RX1): RSSI found
+ * frequency should be significantly higher, farther 200 kHz sideways. */
+/* Confirmation of the carrier on the second receiver (RX1): noiselessly BK on
+ * frequency (noise/glitch). RSSI-delta/off-frequency
+ * signal falls apart (skirt/overload), noisemaker. */
 static bool confirm_on_rx1(uint32_t f) {
   uint32_t off = f + 200u * KHZ;
   if (off > FC_FMAX)
@@ -159,9 +159,9 @@ static bool confirm_on_rx1(uint32_t f) {
   s_fc.noise = noise;
   s_fc.glitch = glitch;
   s_fc.offRssi = RADIO_VfoRssi(RX_LIS);
-  /* Подтверждаем, если открыт шумодав (сильный сигнал) ИЛИ RSSI на частоте
-   * заметно выше отстройки (слабый сигнал, где шумодав молчит). Внутренняя
-   * помеха не проходит ни по одному признаку (RSSI низкий, шумодав закрыт). */
+  /* Confirmed., loudspeaker (signal) or RSSI frequency
+   * steeply (weak signal, silent). Internal
+   * interference does not pass on any basis (RSSI lowly, noisemaker). */
   bool squelch = (noise <= NOISE_MAX && glitch <= GLITCH_MAX);
   bool delta = on > (uint16_t)(s_fc.offRssi + 12u);
   return squelch || delta;
@@ -236,7 +236,7 @@ static void hold_tick(uint32_t now) {
   s_fc.dirty = true;
 }
 
-/* Досрочно вернуться к сканированию (пропуск/чёрный-белый список). */
+/* Return to scanning early (pass-through/black-whitelist). */
 static void resume_scan(void) {
   if (s_fc.holding) {
     RADIO_VfoSetAudio(RX_LIS, false);
@@ -391,8 +391,8 @@ void FC_Update(void) {
     return;
   s_fc.lastPoll = now;
 
-  /* Плановое обновление экрана — во ВСЕХ состояниях (SCAN/HANG/HOLD), иначе
-   * во время «тихой» развёртки и паузы после пропадания экран «замирает». */
+  /* Planned screen upgrade — in all states (SCAN/HANG/HOLD), otherwise
+   * during «quiet» Displays and pauses after the screen disappears «freeze». */
   if ((int32_t)(now - s_fc.screenAt) >= 0) {
     s_fc.screenAt = now + SCREEN_MS;
     s_fc.dirty = true;
@@ -412,7 +412,7 @@ void FC_Update(void) {
   }
 
   if (s_fc.scanning) {
-    /* Тихий режим: во время развёртки не опрашиваем BK по SPI. */
+    /* Quiet regime: We don't question during the sweep. BK along SPI. */
     if ((int32_t)(now - s_fc.scanReadyAt) < 0)
       return;
     uint32_t f = 0;
@@ -424,7 +424,7 @@ void FC_Update(void) {
       if (s_fc.holding)
         return;
     } else {
-      /* Ещё не готов — подождём ещё окно развёртки, не опрашивая шину. */
+      /* Not ready yet. — We'll wait for another sweep window., tirelessly. */
       s_fc.scanReadyAt =
           now + (200u << (s_fc.speed > 3u ? 3u : s_fc.speed)) + 80u;
     }

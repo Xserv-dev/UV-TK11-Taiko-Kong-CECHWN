@@ -3,7 +3,7 @@
 
 #include "type.h"
 
-/* Модуляции, доступные на BK4829 (как chn_demode_Items в стоковом CPS). */
+/* Modulations, accessible BK4829 (how chn_demode_Items drainy CPS). */
 typedef enum {
   RADIO_MOD_AM = 0,
   RADIO_MOD_FM,
@@ -12,19 +12,7 @@ typedef enum {
   RADIO_MOD_COUNT,
 } RadioMod;
 
-typedef enum {
-  RADIO_CSS_OFF = 0,
-  RADIO_CSS_CTCSS,
-  RADIO_CSS_DCS,
-  RADIO_CSS_DCS_INVERTED,
-} RadioCssType;
-
-typedef struct {
-  RadioCssType type;
-  uint8_t code;
-} RadioCss;
-
-/* Радиочастотные фильтры переднего плана (ключи REG_33). */
+/* Foreground radiofrequency filters (keynote REG_33). */
 typedef enum {
   RF_SW_MW = 0,
   RF_30,
@@ -36,28 +24,36 @@ typedef enum {
   RF_COUNT,
 } RfFilter;
 
-/* Один независимый тракт: VFO A = RX0/CS0, VFO B = RX1/CS1. */
+typedef enum {
+  RADIO_TX_MODE_DE_HAM = 0,
+  RADIO_TX_MODE_PMR446,
+  RADIO_TX_MODE_FREENET,
+  RADIO_TX_MODE_DISABLED,
+  RADIO_TX_MODE_COUNT,
+} RadioTxMode;
+
+/* One independent track: VFO A = RX0/CS0, VFO B = RX1/CS1. */
 typedef struct {
-  uint32_t f10;  /* частота в единицах 10 Гц */
-  uint8_t filter; /* RfFilter, вручную кнопкой BAND */
+  uint32_t f10;  /* unit 10 Hz */
+  uint8_t filter; /* RfFilter, hand-button BAND */
   uint8_t mod;    /* RadioMod */
   uint8_t bw;     /* BK4819_FilterBandwidth_t */
-  uint8_t step;   /* индекс в таблице шагов */
-  uint8_t gain;   /* индекс усиления/ATT BK4819 */
-  uint8_t sql_value; /* порог аппаратного шумодава 0..11 */
-  bool sql_open;  /* шумодав (AF mute) */
+  uint8_t step;   /* step-table */
+  uint8_t gain;   /* reinforcement/ATT BK4819 */
+  uint8_t sql_value; /* noisemaker 0..11 */
+  bool sql_open;  /* noisemaker (AF mute) */
 } Vfo;
 
 extern Vfo gVfo[2];
 extern uint8_t gActiveVfo;
 
 void RADIO_Init(void);
-/* Восстановление сохранённых VFO (после RADIO_Init): проверяет значения и
- * применяет оба тракта. */
+/* Restoration of preserved VFO (later RADIO_Init): check values
+ * both-track. */
 void RADIO_Restore(const Vfo *a, const Vfo *b, uint8_t active);
-/* Полная настройка обоих трактов. */
+/* Complete adjustment of both paths. */
 void RADIO_Apply(void);
-/* Перестройка только активного тракта (шаг, ввод частоты). */
+/* Reconstruction of the active tract only (step, frequency input). */
 void RADIO_Retune(void);
 
 void RADIO_NextStep(int8_t dir);
@@ -68,12 +64,16 @@ void RADIO_NextStepSize(void);
 void RADIO_NextReceiver(void);     /* A/B */
 void RADIO_ToggleSquelch(uint8_t vfo);
 bool RADIO_TuneTo(uint32_t f10);
+RadioTxMode RADIO_TxMode(void);
+void RADIO_SetTxMode(uint8_t mode);
+const char *RADIO_TxModeName(uint8_t mode);
+/* PTT is FM-only and additionally constrained by the selected TX profile. */
 bool RADIO_TxFrequencyAllowed(uint32_t f10);
 bool RADIO_TxStart(void);
 void RADIO_TxStop(void);
 bool RADIO_TxActive(void);
 
-/* Прямая установка параметров активного VFO (меню радио). */
+/* Direct setting of active parameters VFO (radio). */
 void RADIO_SetMod(uint8_t mod);
 void RADIO_SetBandwidth(uint8_t bw);
 void RADIO_SetStep(uint8_t step);
@@ -81,16 +81,9 @@ uint8_t RADIO_SquelchValue(void);
 void RADIO_SetSquelchValue(uint8_t v);
 uint8_t RADIO_GainIndex(void);
 void RADIO_SetGainIndex(uint8_t idx);
-RadioCss RADIO_GetRxCss(uint8_t vfo);
-RadioCss RADIO_GetTxCss(uint8_t vfo);
-bool RADIO_SetRxCss(uint8_t vfo, RadioCss css);
-bool RADIO_SetTxCss(uint8_t vfo, RadioCss css);
-/* Snapshot helper stores both CSS selections in unused upper bits of VFO
- * fields, keeping the existing 48-byte nonvolatile record compatible. */
-void RADIO_SaveVfo(uint8_t vfo, Vfo *out);
 
 void RADIO_Poll(void);
-/* Отключение периодического опроса RSSI и перерисовки экрана. */
+/* Disabling the periodic survey RSSI screen-drawing. */
 void RADIO_ToggleRssiUpdates(void);
 void RADIO_SetRssiUpdates(bool on);
 bool RADIO_RssiUpdatesEnabled(void);
@@ -98,27 +91,27 @@ uint16_t RADIO_RssiRawAt(uint8_t vfo);
 uint8_t RADIO_NoiseAt(uint8_t vfo);
 uint8_t RADIO_GlitchAt(uint8_t vfo);
 int16_t RADIO_RssiDbmAt(uint8_t vfo);
-/* Открытие шумодава по флагу RX чипа (BK4819 REG_0C bit1) — как k1-fw
- * RADIO_CheckSquelch (аппаратный порог чипа, а не UI-флаг sql_open). */
+/* Opening of the flag noise maker RX chip (BK4819 REG_0C bit1) — how k1-fw
+ * RADIO_CheckSquelch (chip-bar, not UI-flag sql_open). */
 bool RADIO_SquelchOpen(uint8_t i);
 
-/* Сканер: управление отдельным трактом без полного RADIO_Apply(). */
+/* Scanner.: single-track management RADIO_Apply(). */
 void RADIO_VfoTune(uint8_t vfo, uint32_t f10);
-/* Автофильтр переднего плана для частоты (пишет REG_33 только при смене). */
+/* Foreground autofilter for frequency (writer REG_33 shift-only). */
 void RADIO_VfoAutoFilter(uint8_t vfo, uint32_t f10);
 void RADIO_VfoSetAudio(uint8_t vfo, bool on);
-/* Пересчитать AUDIO_PA_EN по текущим источникам звука (BK/RDA). */
+/* Recalculate AUDIO_PA_EN by current sound sources (BK/RDA). */
 void RADIO_RefreshAudio(void);
 void RADIO_VfoSetFilter(uint8_t vfo, uint8_t filter);
 uint16_t RADIO_VfoRssi(uint8_t vfo);
 void RADIO_VfoMeasure(uint8_t vfo, uint16_t *rssi, uint8_t *noise,
                       uint8_t *glitch);
 
-/* Мультидиапазонный скан: подготовить оба тракта (выход из КВ-режима,
- * FM/12k, mute) и применить выбранный в VFO диапазон. */
+/* Multi-band scanning: prepare (exit HF-regime,
+ * FM/12k, mute) and apply the selected VFO range. */
 void RADIO_ScanPrepare(void);
 void RADIO_ApplyBand(uint32_t f10, uint8_t step_idx);
-/* Лучший RF-фильтр для частоты на конкретном приёмнике. */
+/* Best. RF-Frequency filter on a particular receiver. */
 uint8_t RADIO_ScanFilter(uint8_t vfo, uint32_t f10);
 
 uint32_t RADIO_Freq(void);
@@ -132,27 +125,27 @@ const char *RADIO_BandwidthName(uint8_t bw);
 const char *RADIO_StepName(uint8_t step);
 const char *RADIO_FilterName(uint8_t filter);
 
-/* Активный VFO сейчас обслуживает RDA5807 (FM 76..108 МГц). */
+/* Active. VFO It now serves RDA5807 (FM 76..108 MHz). */
 bool RADIO_IsRda(void);
-/* Активный VFO в КВ-режиме: RX1 занят гетеродином (TX), сканировать нельзя. */
+/* Active. VFO into HF-mode: RX1 heterodin (TX), scan. */
 bool RADIO_HfActive(void);
-/* КВ-тракт: RX0 на ПЧ, RX1-гетеродин на f + ПЧ (для анализатора). */
+/* HF-path: RX0 on IF, RX1-heterodyne f + IF (analyzer). */
 void RADIO_HfTune(uint32_t f10);
-/* Лёгкая перестройка КВ: только RX1-гетеродин (RX0 остаётся на ПЧ/AM).
- * Для сканера КВ-вещания; требует уже включённого КВ-режима. */
+/* Easy restructuring HF: only RX1-heterodyne (RX0 stays IF/AM).
+ * For the scanner. HF-broadcasting; requires already on HF-regime. */
 void RADIO_HfScanTune(uint32_t f10);
 void RADIO_HfSetAudio(bool on);
 
-/* Multiwatch: выключен — по AF слушаем только активный VFO (неактивный
- * глушится, его sql_open не трогается); включён — оба тракта по своим
- * шумодавам. Переключение долгим MENU в VFO. */
+/* Multiwatch: switched off — along AF We only listen to active VFO (inactive
+ * muffled, his sql_open don't touch); included — both ways
+ * noisemakers. Long switch. MENU into VFO. */
 bool RADIO_MultiwatchOn(void);
 void RADIO_SetMultiwatch(bool on);
 
-/* Неактивный BK-тракт гасится (REG_30=0), если не участвует в VFO.
- * RADIO_ForceReceiver держит тракт включённым для панорамы; RADIO_ReceiverOn —
- * программный признак питания, RADIO_ReceiverReg30 — реальное значение
- * регистра для диагностики по UART. */
+/* Inactive BK-quench (REG_30=0), if not involved VFO.
+ * RADIO_ForceReceiver keeps track on for panorama; RADIO_ReceiverOn —
+ * nutritionist, RADIO_ReceiverReg30 — realism
+ * diagnostic register UART. */
 void RADIO_ForceReceiver(uint8_t i, bool on);
 bool RADIO_ReceiverOn(uint8_t i);
 uint16_t RADIO_ReceiverReg30(uint8_t i);

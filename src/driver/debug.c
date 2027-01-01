@@ -8,12 +8,12 @@
 #include <string.h>
 
 /*
- * Отладочный UART на BUART, TX = A25 (вариант 1).
- * Кабель цепляется на A25 (см. AGENTS.md). RX = A24 (вариант 1), только для
- * полноты — вывод идёт в одну сторону.
+ * Debugging. UART on BUART, TX = A25 (variant 1).
+ * The cable is clinging to A25 (centimeter. AGENTS.md). RX = A24 (variant 1), only
+ * fullness — one-way exit.
  *
- * ВАЖНО: BuartInit() сам включает тактирование? Нет — включаем модуль явно.
- * Скорость считается внутри от текущего клок-режима (RC48M ~48 МГц).
+ * Important.: BuartInit() incorporate? No. — plug-in.
+ * The speed is considered to be inside the current klok.-regime (RC48M ~48 MHz).
  */
 void debug_init(void) {
   ClkModuleEn(BUART_CLK_EN);
@@ -24,15 +24,15 @@ void debug_init(void) {
 
   BuartInit(115200, 8, 0, 1);
 
-  /* Только передача: выключаем приём и RX-прерывания, чтобы шум на
-     плавающем RX не выстреливал BUART_Handler. */
+  /* Only transmission: Turn off the reception and RX-interruption, noise
+     floating RX never fired BUART_Handler. */
   BuartIOctl(UART_IOCTL_RXINT_SET, 0);
   BuartIOctl(UART_IOCTL_DISENRX_SET, 0);
 }
 
-/* Приём команд. keyboard_init() возвращает A24 в GPIO (чтобы не грузить
- * делитель PTT), поэтому RX включаем заново после него. Приём — опросом
- * FIFO, прерывание не нужно. */
+/* Teams.. keyboard_init() return A24 into GPIO (keep out
+ * divider PTT), therefore RX We turn it back on.. Reception. — survey
+ * FIFO, no interruption. */
 void debug_rx_init(void) {
   GpioBuartRxIoConfig(1);
   BuartIOctl(UART_IOCTL_RX_ERR_INT_SET, 0);
@@ -41,7 +41,7 @@ void debug_rx_init(void) {
   BuartIOctl(UART_IOCTL_DISENRX_SET, 1);
 }
 
-/* -1 — байта нет (неблокирующий опрос). */
+/* -1 — byte gone (non-blocking). */
 int debug_getc(void) {
   uint8_t c;
   if (BuartRecv(&c, 1, 0) == 1)
@@ -58,7 +58,7 @@ void debug_println(const char *s) {
 
 void debug_putc(char c) { BuartSend((uint8_t *)&c, 1); }
 
-/* Компактный вывод чисел без printf: UART-консоль заметно дешевле по коду. */
+/* Compact output of numbers without printf: UART-console is significantly cheaper in code. */
 void debug_u32(uint32_t v) {
   char b[10];
   uint8_t n = 0;
@@ -72,7 +72,7 @@ void debug_u32(uint32_t v) {
     debug_putc(b[--n]);
 }
 
-/* Частота в единицах 10 Гц как "433.50000". */
+/* Unit frequency 10 Hz how "433.50000". */
 void debug_f10(uint32_t f) {
   char d[5];
   uint32_t fr = f % MHZ;

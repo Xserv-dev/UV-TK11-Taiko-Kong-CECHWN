@@ -72,7 +72,7 @@ Loot *LOOT_Add(uint32_t f) {
     return p;
 
   if (loot_count >= LOOT_SIZE_MAX) {
-    /* FIFO: вытесняем первую незащищённую. */
+    /* FIFO: Displace the first unprotected. */
     int16_t evict = -1;
     for (uint16_t i = 0; i < loot_count; i++) {
       if (!loot[i].blacklist && !loot[i].whitelist) {
@@ -210,7 +210,7 @@ uint32_t LOOT_SecondsAgo(const Loot *item) {
   return (uint16_t)(now - item->last_time);
 }
 
-/* --- Сортировка --------------------------------------------------------- */
+/* --- Sorting --------------------------------------------------------- */
 
 static bool cmp(uint8_t mode, const Loot *a, const Loot *b) {
   switch (mode) {
@@ -242,7 +242,7 @@ static void loot_sort(uint8_t mode, bool reverse) {
   relink();
 }
 
-/* --- Экран -------------------------------------------------------------- */
+/* --- Screen -------------------------------------------------------------- */
 
 static void clamp_sel(void) {
   uint16_t n = LOOT_Size();

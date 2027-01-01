@@ -1,28 +1,16 @@
 #include "settings.h"
 
-#include "../driver/bk4819.h"
 #include "../driver/st7565.h"
 #include "../external/printf/printf.h"
 #include "../helper/menu.h"
-#include "analyser.h"
-#include "aprs_rx.h"
-#include "sstv_rx.h"
 #include "backlight.h"
-#include "fc.h"
-#include "hfscan.h"
 #include "misc.h"
-#include "panorama.h"
 #include "radio.h"
-#include "scan.h"
 #include "save.h"
+#include "scan.h"
 #include "torch.h"
-#include "loot.h"
-#include "vfomenu.h"
-#include "../ui/graphics.h"
-#include "../ui/fonts/f4hwn/f4hwn_font.h"
 
-/* Настройки, которые имеет смысл менять на приёмнике TK11. TX и EQ не
- * поддерживаются этим target. */
+/* Receiver and limited settings TX-profile TK11. */
 typedef enum {
   ST_CONTRAST,
   ST_BL_MAX,
@@ -30,11 +18,10 @@ typedef enum {
   ST_BL_TIME,
   ST_BL_SQL,
   ST_RSSI,
-  ST_BAT_TEXT,
-  ST_PONMSG,
-  ST_INVERT,
-  ST_MENU_STYLE,
   ST_MULTIWATCH,
+  ST_SQL,
+  ST_GAIN,
+  ST_TX_MODE,
   ST_TORCH,
   ST_SCAN_DWELL,
   ST_SCAN_CONFIRM,
@@ -42,25 +29,10 @@ typedef enum {
   ST_SCAN_NOISE,
   ST_SCAN_GLITCH,
   ST_SCAN_NEED,
-  FEATURE_ANALYSER,
-  FEATURE_HFSCAN,
-  FEATURE_SCAN,
-  FEATURE_PANORAMA,
-  FEATURE_FC,
-  FEATURE_LOOT,
-  FEATURE_SSTV_RX,
-  FEATURE_APRS_RX,
 } SettingId;
 
-static uint8_t s_contrast = 10; /* ST7565_Init ставит 10 */
-static SettingsBatteryTextMode s_battery_text = SETTINGS_BATTXT_PERCENT;
-static SettingsPowerOnMessage s_power_on_message = SETTINGS_PONMSG_NONE;
-static uint8_t s_font_variant;
-static bool s_display_inverted;
+static uint8_t s_contrast = 10; /* ST7565_Init pitcher 10 */
 static bool s_active;
-static uint8_t s_unavailable_feature = 0xFFu;
-
-uint32_t SETTINGS_GetFilterBound(void) { return VHF_UHF_BOUND2; }
 
 static uint32_t step_val(uint32_t v, uint32_t min, uint32_t max, uint32_t step,
                          bool up) {
@@ -83,16 +55,14 @@ static uint32_t setting_get(uint8_t s) {
     return BL_GetSqlMode();
   case ST_RSSI:
     return RADIO_RssiUpdatesEnabled();
-  case ST_BAT_TEXT:
-    return s_battery_text;
-  case ST_PONMSG:
-    return s_power_on_message;
-  case ST_INVERT:
-    return s_display_inverted;
-  case ST_MENU_STYLE:
-    return MENU_CarouselEnabled();
   case ST_MULTIWATCH:
     return RADIO_MultiwatchOn();
+  case ST_SQL:
+    return RADIO_SquelchValue();
+  case ST_GAIN:
+    return RADIO_GainIndex();
+  case ST_TX_MODE:
+    return RADIO_TxMode();
   case ST_TORCH:
     return TORCH_IsOn();
   case ST_SCAN_DWELL:
@@ -135,25 +105,17 @@ static void setting_set(uint8_t s, uint32_t v) {
   case ST_RSSI:
     RADIO_SetRssiUpdates(v != 0);
     break;
-  case ST_BAT_TEXT:
-    s_battery_text = v <= SETTINGS_BATTXT_VOLTAGE
-                         ? (SettingsBatteryTextMode)v
-                         : SETTINGS_BATTXT_PERCENT;
-    break;
-  case ST_PONMSG:
-    s_power_on_message = v <= SETTINGS_PONMSG_ALL
-                             ? (SettingsPowerOnMessage)v
-                             : SETTINGS_PONMSG_NONE;
-    break;
-  case ST_INVERT:
-    s_display_inverted = v != 0;
-    ST7565_SetInvert(s_display_inverted);
-    break;
-  case ST_MENU_STYLE:
-    MENU_SetCarouselEnabled(v != 0);
-    break;
   case ST_MULTIWATCH:
     RADIO_SetMultiwatch(v != 0);
+    break;
+  case ST_SQL:
+    RADIO_SetSquelchValue((uint8_t)v);
+    break;
+  case ST_GAIN:
+    RADIO_SetGainIndex((uint8_t)v);
+    break;
+  case ST_TX_MODE:
+    RADIO_SetTxMode((uint8_t)v);
     break;
   case ST_TORCH:
     TORCH_Set(v != 0);
@@ -179,7 +141,7 @@ static void setting_set(uint8_t s, uint32_t v) {
   default:
     break;
   }
-  /* Фонарь — не настройка: при включении он должен быть погашен. */
+  /* Lantern — non-tuning: upon inclusion it must be redeemed.. */
   if (s != ST_TORCH)
     SAVE_MarkDirty();
 }
@@ -189,26 +151,9 @@ static void setting_step(uint8_t s, bool up) {
 
   switch (s) {
   case ST_RSSI:
-  case ST_INVERT:
-  case ST_MENU_STYLE:
   case ST_MULTIWATCH:
   case ST_TORCH:
     v = !v;
-    break;
-  case ST_BAT_TEXT:
-    if (up)
-      v = v == SETTINGS_BATTXT_PERCENT
-              ? SETTINGS_BATTXT_VOLTAGE
-              : (v == SETTINGS_BATTXT_VOLTAGE ? SETTINGS_BATTXT_NONE
-                                               : SETTINGS_BATTXT_PERCENT);
-    else
-      v = v == SETTINGS_BATTXT_PERCENT
-              ? SETTINGS_BATTXT_NONE
-              : (v == SETTINGS_BATTXT_NONE ? SETTINGS_BATTXT_VOLTAGE
-                                           : SETTINGS_BATTXT_PERCENT);
-    break;
-  case ST_PONMSG:
-    v = step_val(v, SETTINGS_PONMSG_NONE, SETTINGS_PONMSG_ALL, 1, up);
     break;
   case ST_BL_MAX:
   case ST_BL_MIN:
@@ -220,8 +165,17 @@ static void setting_step(uint8_t s, bool up) {
   case ST_BL_SQL:
     v = step_val(v, 0, 2, 1, up);
     break;
+  case ST_TX_MODE:
+    v = step_val(v, 0, RADIO_TX_MODE_COUNT - 1u, 1, up);
+    break;
   case ST_CONTRAST:
     v = step_val(v, 0, 40, 1, up);
+    break;
+  case ST_SQL:
+    v = step_val(v, 0, 11, 1, up);
+    break;
+  case ST_GAIN:
+    v = step_val(v, 0, 31, 1, up);
     break;
   case ST_SCAN_DWELL:
     v = step_val(v, 50, 5000, 50, up);
@@ -253,28 +207,10 @@ static void get_val(const MenuItem *item, char *buf, uint8_t buf_size) {
   const uint32_t v = setting_get(s);
 
   switch (s) {
-  case ST_BAT_TEXT:
-    snprintf(buf, buf_size, "%s",
-             v == SETTINGS_BATTXT_PERCENT
-                 ? "Percent"
-                 : (v == SETTINGS_BATTXT_VOLTAGE ? "Voltage" : "None"));
-    break;
-  case ST_PONMSG:
-    snprintf(buf, buf_size, "%s",
-             v == SETTINGS_PONMSG_LOGO
-                 ? "Logo"
-                 : (v == SETTINGS_PONMSG_VOLTAGE
-                        ? "Voltage"
-                        : (v == SETTINGS_PONMSG_ALL ? "All" : "None")));
-    break;
   case ST_RSSI:
-  case ST_INVERT:
   case ST_MULTIWATCH:
   case ST_TORCH:
     snprintf(buf, buf_size, "%s", v ? "On" : "Off");
-    break;
-  case ST_MENU_STYLE:
-    snprintf(buf, buf_size, "%s", v ? "CECHWN" : "List");
     break;
   case ST_BL_MAX:
   case ST_BL_MIN:
@@ -285,6 +221,12 @@ static void get_val(const MenuItem *item, char *buf, uint8_t buf_size) {
     break;
   case ST_BL_SQL:
     snprintf(buf, buf_size, "%s", BL_SqlModeName((uint8_t)v));
+    break;
+  case ST_TX_MODE:
+    snprintf(buf, buf_size, "%s", RADIO_TxModeName((uint8_t)v));
+    break;
+  case ST_GAIN:
+    bkAttToS(buf, (uint8_t)v);
     break;
   case ST_SCAN_DWELL:
     snprintf(buf, buf_size, "%uus", v);
@@ -314,64 +256,13 @@ static void change_val(const MenuItem *item, bool up) {
   setting_step(item->setting, up);
 }
 
-static void get_feature_status(const MenuItem *item, char *buf,
-                               uint8_t buf_size) {
-  snprintf(buf, buf_size, "%s",
-           s_unavailable_feature == item->setting ? "Unavailable" : "Open");
-}
+/* --- menu ---------------------------------------------------------------- */
 
-static bool launch_feature(const MenuItem *item, KEY_Code_t key,
-                           KEY_State_t state) {
-  if (key != KEY_MENU || state != KEY_EVENT_RELEASE)
-    return false;
-
-  bool started = false;
-  switch (item->setting) {
-  case FEATURE_ANALYSER:
-    started = ANALYSER_Start();
-    break;
-  case FEATURE_HFSCAN:
-    started = HFSCAN_Start();
-    break;
-  case FEATURE_SCAN:
-    started = SCAN_Start();
-    break;
-  case FEATURE_PANORAMA:
-    started = PANORAMA_Start();
-    break;
-  case FEATURE_FC:
-    started = FC_Start();
-    break;
-  case FEATURE_LOOT:
-    LOOT_Open();
-    started = true;
-    break;
-  case FEATURE_SSTV_RX:
-    started = SSTV_RX_Start();
-    break;
-  case FEATURE_APRS_RX:
-    started = APRS_RX_Start();
-    break;
-  default:
-    return false;
-  }
-
-  if (started) {
-    s_unavailable_feature = 0xFFu;
-    SETTINGS_Close();
-  } else {
-    s_unavailable_feature = item->setting;
-  }
-  return true;
-}
-
-/* --- Меню ---------------------------------------------------------------- */
-
-/* Главное меню: крупный шрифт, без рамки. */
+/* Main menu: print, frameless. */
 #define MAIN_MENU_LAYOUT                                                       \
-  .x = 0, .y = MENU_Y, .width = LCD_WIDTH,                                    \
-  .height = LCD_HEIGHT - MENU_Y, .itemHeight = MENU_ITEM_H,                   \
-  .border = false, .inset = false, .title_in_box = false
+  .x = 0, .y = 0, .width = LCD_WIDTH, .height = LCD_HEIGHT,                     \
+  .itemHeight = MENU_ITEM_H, .border = false, .inset = true,                   \
+  .title_in_box = true
 
 static const MenuItem blItems[] = {
     {.name = "BL max",
@@ -407,18 +298,6 @@ static const MenuItem displayItems[] = {
     {.name = "Backlight", .submenu = &blMenu},
     {.name = "RSSI poll",
      .setting = ST_RSSI,
-     .get_value_text = get_val,
-     .change_value = change_val},
-    {.name = "BatTxt",
-     .setting = ST_BAT_TEXT,
-     .get_value_text = get_val,
-     .change_value = change_val},
-    {.name = "Invert",
-     .setting = ST_INVERT,
-     .get_value_text = get_val,
-     .change_value = change_val},
-    {.name = "Menu style",
-     .setting = ST_MENU_STYLE,
      .get_value_text = get_val,
      .change_value = change_val},
 };
@@ -469,6 +348,18 @@ static const MenuItem radioItems[] = {
      .setting = ST_MULTIWATCH,
      .get_value_text = get_val,
      .change_value = change_val},
+    {.name = "SQL level",
+     .setting = ST_SQL,
+     .get_value_text = get_val,
+     .change_value = change_val},
+    {.name = "Gain",
+     .setting = ST_GAIN,
+     .get_value_text = get_val,
+     .change_value = change_val},
+    {.name = "SetTxM",
+     .setting = ST_TX_MODE,
+     .get_value_text = get_val,
+     .change_value = change_val},
 };
 
 static Menu radioMenu = {
@@ -478,54 +369,10 @@ static Menu radioMenu = {
     MAIN_MENU_LAYOUT,
 };
 
-static const MenuItem featureItems[] = {
-    {.name = "Spectrum",
-     .setting = FEATURE_ANALYSER,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "HF scan",
-     .setting = FEATURE_HFSCAN,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "Band scan",
-     .setting = FEATURE_SCAN,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "Panorama",
-     .setting = FEATURE_PANORAMA,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "Freq counter",
-     .setting = FEATURE_FC,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "Finds",
-     .setting = FEATURE_LOOT,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "SSTV RX",
-     .setting = FEATURE_SSTV_RX,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-    {.name = "APRS RX",
-     .setting = FEATURE_APRS_RX,
-     .get_value_text = get_feature_status,
-     .action = launch_feature},
-};
-
-static Menu featureMenu = {
-    .title = "App menu",
-    .items = featureItems,
-    .num_items = ARRAY_SIZE(featureItems),
-    MAIN_MENU_LAYOUT,
-};
-
 static const MenuItem rootItems[] = {
     {.name = "Display", .submenu = &displayMenu},
     {.name = "Scan", .submenu = &scanMenu},
     {.name = "Radio", .submenu = &radioMenu},
-    {.name = "VFO", .submenu = &gVfoMenu},
-    {.name = "CECHWN tools", .submenu = &featureMenu},
     {.name = "Torch",
      .setting = ST_TORCH,
      .get_value_text = get_val,
@@ -540,54 +387,14 @@ static Menu settingsRoot = {
 };
 
 uint8_t SETTINGS_Contrast(void) { return s_contrast; }
-SettingsBatteryTextMode SETTINGS_BatteryTextModeGet(void) {
-  return s_battery_text;
-}
-SettingsPowerOnMessage SETTINGS_PowerOnMessageGet(void) {
-  return s_power_on_message;
-}
-void SETTINGS_ChangePowerOnMessage(bool up) { setting_step(ST_PONMSG, up); }
-uint8_t SETTINGS_FontVariantGet(void) { return s_font_variant; }
-
-void SETTINGS_ChangeFontVariant(bool up) {
-  s_font_variant = up ? (uint8_t)((s_font_variant + 1u) % FONT_VARIANT_COUNT)
-                      : (uint8_t)((s_font_variant + FONT_VARIANT_COUNT - 1u) %
-                                  FONT_VARIANT_COUNT);
-  UI_SetFontVariant(s_font_variant);
-  SAVE_MarkDirty();
-}
-
-bool SETTINGS_DisplayInverted(void) { return s_display_inverted; }
 
 void SETTINGS_Init(void) {
   SaveData d;
   s_contrast = 10;
-  s_battery_text = SETTINGS_BATTXT_PERCENT;
-  s_power_on_message = SETTINGS_PONMSG_NONE;
-  s_font_variant = 0u;
-  s_display_inverted = false;
-  MENU_SetCarouselEnabled(true);
   ST7565_SetContrast(s_contrast);
-  ST7565_SetInvert(false);
-  UI_SetFontVariant(s_font_variant);
 
   if (!SAVE_Load(&d))
     return;
-
-  if (d.active_vfo & SAVE_UI_SETTINGS_VALID) {
-    s_battery_text = d.battery_text <= SETTINGS_BATTXT_VOLTAGE
-                         ? (SettingsBatteryTextMode)d.battery_text
-                         : SETTINGS_BATTXT_PERCENT;
-    s_power_on_message =
-        (SettingsPowerOnMessage)((d.active_vfo >> 1) & 0x03u);
-    s_font_variant = (uint8_t)((d.active_vfo >> 3) & 0x0Fu);
-    if (s_font_variant >= FONT_VARIANT_COUNT)
-      s_font_variant = 0u;
-    UI_SetFontVariant(s_font_variant);
-    s_display_inverted = d.display_inverse != 0;
-    MENU_SetCarouselEnabled(d.menu_carousel != 0);
-    ST7565_SetInvert(s_display_inverted);
-  }
 
   if (d.contrast <= 40u)
     s_contrast = d.contrast;
@@ -598,24 +405,20 @@ void SETTINGS_Init(void) {
   BL_SetSqlMode(d.bl_sql);
   RADIO_SetRssiUpdates(d.rssi_updates != 0);
   RADIO_SetMultiwatch(d.multiwatch != 0);
+  RADIO_SetTxMode(d.tx_mode);
   SCAN_SetDwell(d.scan_dwell);
   SCAN_SetConfirm(d.scan_confirm);
   SCAN_SetMargin(d.scan_margin);
   SCAN_SetNoiseMargin(d.scan_noise);
   SCAN_SetGlitchMax(d.scan_glitch);
   SCAN_SetConfirmNeed(d.scan_need);
-  RADIO_Restore(&d.vfo[0], &d.vfo[1], d.active_vfo & 1u);
+  RADIO_Restore(&d.vfo[0], &d.vfo[1], d.active_vfo);
   SAVE_Cancel();
 }
 
 void SETTINGS_Open(void) {
   s_active = true;
   MENU_Init(&settingsRoot);
-}
-
-void SETTINGS_OpenAppMenu(void) {
-  s_active = true;
-  MENU_Init(&featureMenu);
 }
 
 void SETTINGS_Close(void) {
@@ -638,7 +441,6 @@ void SETTINGS_HandleKey(KEY_Code_t key, KEY_State_t event) {
 }
 
 void SETTINGS_Render(void) {
-  if (!s_active)
-    return;
-  MENU_Render();
+  if (s_active)
+    MENU_Render();
 }

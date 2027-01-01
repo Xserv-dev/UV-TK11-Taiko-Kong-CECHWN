@@ -51,15 +51,15 @@ void keyboard_init(key_event_callback_t callback);
 void keyboard_set_timing(const key_timing_config_t *config);
 key_timing_config_t keyboard_get_default_timing(void);
 void keyboard_tick(uint32_t now_ms);
-/* Только матрица (без PTT-ADC): можно звать каждый цикл для высокой частоты
- * скана — комбинационные частоты уходят выше звукового диапазона. */
+/* Just the matrix. (without PTT-ADC): Each cycle can be called for a high frequency.
+ * scan — Combination frequencies go above the sound range. */
 void keyboard_scan(uint32_t now_ms);
-/* Только PTT-ADC (тяжёлый SAR): звать раз в 1 мс. */
+/* Only PTT-ADC (heavy SAR): call out 1 ms. */
 void keyboard_ptt(uint32_t now_ms);
 bool keyboard_is_pressed(KEY_Code_t key);
 uint16_t keyboard_ptt_raw(void);
 
-/* WFI: в покое все KEY_OUT низкие, KEY_IN на negedge будят ядро. */
+/* WFI: quietly KEY_OUT lowly, KEY_IN on negedge wake up. */
 void keyboard_idle_disarm(void);
 bool keyboard_idle_arm(void);
 bool keyboard_idle_poll(void);

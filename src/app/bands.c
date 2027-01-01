@@ -2,13 +2,13 @@
 
 #include "../misc.h"
 
-/* Стартовый набор. Сначала узкие радиолюбительские и КВ-вещательные
- * пресеты (BANDS_FindByFreq берёт первое совпадение, поэтому 2m/70cm
- * перекрывают широкие VHF/UHF), затем общий план УКВ/ДМВ.
- * HF ниже 18 МГц идёт через апконвертер (RX1=гетеродин), а сканер
- * работает на двух независимых BK, поэтому такие пресеты — только для
- * настройки (scan=false); в скан их не пускает BANDS_ToggleScan.
- * step — индекс RADIO_StepF10(): 3=1k, 5=5k, 10=12.5k. */
+/* Starter kit. At first, narrow amateur radio and HF-broadcasting
+ * pretzel (BANDS_FindByFreq takes first match, therefore 2m/70cm
+ * overlap VHF/UHF), then the overall plan of the/DMV.
+ * HF below 18 MHz going through the upconverter (RX1=heterodyne), scanner
+ * It is operated by two independent BK, That's why it's such — only
+ * setup (scan=false); They're not scanned. BANDS_ToggleScan.
+ * step — index RADIO_StepF10(): 3=1k, 5=5k, 10=12.5k. */
 static ScanBand s_bands[BAND_LIST_MAX] = {
     {"160m", 1800u * KHZ, 2000u * KHZ, 3u, false},
     {"120m", 2300u * KHZ, 2495u * KHZ, 5u, false},
@@ -45,8 +45,8 @@ static ScanBand s_bands[BAND_LIST_MAX] = {
     {"1300", 1000u * MHZ, 1300u * MHZ, 11u, false},
 };
 
-/* Список инициализируется пресетами, остальные слоты до BAND_LIST_MAX
- * остаются пустыми (name[0] == 0) и в UI/скане не участвуют. */
+/* List initialized by presets, slots before BAND_LIST_MAX
+ * remain empty (name[0] == 0) and UI/scanning out. */
 uint8_t BANDS_Count(void) {
   uint8_t n = 0;
   while (n < BAND_LIST_MAX && s_bands[n].name[0])
@@ -67,9 +67,9 @@ int8_t BANDS_FindByFreq(uint32_t f10) {
   return -1;
 }
 
-/* КВ ниже 18 МГц принимается только через апконвертер: RX1 работает
- * гетеродином, второй тракт сканера занят, параллельный скан невозможен.
- * Такие пресеты — только для настройки VFO. */
+/* HF below 18 MHz Taken only through an upconverter: RX1 working
+ * heterodyne, second path scanner occupied, parallel scan is impossible.
+ * Such presets — just for setting VFO. */
 static bool scan_allowed(const ScanBand *b) {
   return b->start >= 18u * MHZ;
 }

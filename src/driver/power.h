@@ -3,9 +3,9 @@
 
 #include "type.h"
 
-/* Перевести ядро с DPLL на RC48 МГц и погасить DPLL.
- * Делитель сбрасывается в 1, чтобы SysTick/UART/SPI остались на 48 МГц.
- * Возвращает true, если после переключения выбран RC. */
+/* Transfer the core with DPLL on RC48 MHz pay off DPLL.
+ * The divisor is dropped into 1, if SysTick/UART/SPI stayed 48 MHz.
+ * Returns. true, if, after switching, selected RC. */
 bool POWER_DpllOff(void);
 
 #endif

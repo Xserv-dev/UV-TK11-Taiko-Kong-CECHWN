@@ -11,17 +11,17 @@ typedef struct {
 } VMinMax;
 
 typedef struct {
-  uint32_t f; /* 10 Гц */
+  uint32_t f; /* 10 Hz */
   uint16_t rssi;
   uint8_t noise;
   uint8_t glitch;
   bool open;
 } Measurement;
 
-/* Диапазон обзора: step — индекс в таблице шагов RADIO_StepF10At(). */
+/* Range of review: step — step-table RADIO_StepF10At(). */
 typedef struct {
-  uint32_t start; /* 10 Гц */
-  uint32_t end;   /* 10 Гц */
+  uint32_t start; /* 10 Hz */
+  uint32_t end;   /* 10 Hz */
   uint8_t step;
 } SpectrumRange;
 

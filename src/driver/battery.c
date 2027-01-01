@@ -2,21 +2,21 @@
 #include "adc.h"
 #include <stdint.h>
 
-/* B25 = ADC_CHANNEL_B25. На плате это узел VBATSEN/FLASH_CS: делитель
- * SB -> R408 100K -> пин -> R409 20K -> GND, т.е. на пине SB/6.
+/* B25 = ADC_CHANNEL_B25. It's a knot on the board. VBATSEN/FLASH_CS: divider
+ * SB -> R408 100K -> pin -> R409 20K -> GND, t.her. pin SB/6.
  *
- * Пин общий с FLASH_CS, поэтому держим его в аналоговом режиме (high-Z):
- * внешний делитель сам задаёт уровень, ничего снаружи не тянем. Рабочая
- * NOR-флешка идёт по отдельной шине FSH (ROM-рутина SpiFlash*), этот пин
- * в ней не участвует.
+ * Pin common FLASH_CS, So we keep it in analog mode. (high-Z):
+ * external divider sets the level, We don't pull anything outside.. Working
+ * NOR-flash drive goes on a separate tire FSH (ROM-routine SpiFlash*), pin
+ * she does not participate.
  *
- * Абсолютное измерение (мВ) не зависит от VDD33 благодаря калибровке
- * SAR ADC по LDOIN — см. SarAdcLdoinVolInit() в BATTERY_Init(). */
+ * Absolute dimension (mV) regardless VDD33 calibration
+ * SAR ADC along LDOIN — centimeter. SarAdcLdoinVolInit() into BATTERY_Init(). */
 #define BAT_DIV_TOP 100000u /* R408 */
 #define BAT_DIV_BOT 20000u  /* R409 */
 
-/* Кривая разряда 2S Li-ion (7.2 В), единицы — 10 мВ, как в k1-fw
- * (BAT_2200): от полного 8.40 В к пустому 6.00 В, линейная интерполяция. */
+/* Discharge curve 2S Li-ion (7.2 In), unit — 10 mV, like k1-fw
+ * (BAT_2200): full 8.40 To the empty 6.00 In, linear interpolation. */
 static const uint16_t VOLT2PCT[][2] = {
     {840, 100}, {800, 90}, {784, 80}, {768, 70}, {756, 60}, {748, 50},
     {742, 40},  {738, 30}, {732, 20}, {720, 10}, {600, 0},
@@ -26,10 +26,10 @@ static const uint16_t VOLT2PCT[][2] = {
 uint16_t gBatteryVoltage = 0;
 uint8_t gBatteryPercent = 0;
 
-/* Калибровка этого экземпляра по эталону 7.05 В (пин ≈1166 мВ):
- * 1166*6 = 6996 мВ на пакете, 7050/6996*1000 ≈ 1008. */
+/* Calibration of this copy by reference 7.05 In (pin ≈1166 mV):
+ * 1166*6 = 6996 mV packet, 7050/6996*1000 ≈ 1008. */
 #define BAT_CAL_PERMILLE_DEFAULT 1008u
-static uint16_t s_cal_permille = BAT_CAL_PERMILLE_DEFAULT; /* 1000 = без поправки */
+static uint16_t s_cal_permille = BAT_CAL_PERMILLE_DEFAULT; /* 1000 = modified */
 static uint16_t s_avg10 = 0;
 
 uint8_t BATTERY_VoltsToPercent(uint16_t v10mv) {
@@ -46,31 +46,31 @@ uint8_t BATTERY_VoltsToPercent(uint16_t v10mv) {
   return 0;
 }
 
-/* Сырое напряжение на пине в мВ (абсолютное, калибровка по LDOIN). */
+/* Raw voltage on the pin in mV (absolute, calibration LDOIN). */
 uint16_t BATTERY_RawMv(void) {
   return SarAdcGetGpioVoltage(ADC_CHANNEL_B25);
 }
 
 void BATTERY_Init(void) {
-  /* Калибровка опорного напряжения SAR ADC — обязательна для абсолютного
-   * измерения батареи (SarAdcGetGpioVoltage). Вызывается один раз. */
+  /* Calibration of reference voltage SAR ADC — absolute
+   * battery (SarAdcGetGpioVoltage). Called once.. */
   SarAdcLdoinVolInit();
-  /* B25 в аналог (high-Z). Делитель задаёт уровень сам. */
+  /* B25 analogue (high-Z). The divider sets the level. */
   SarAdcGpioSel(ADC_CHANNEL_B25);
   BATTERY_Update();
 }
 
 void BATTERY_Update(void) {
   uint32_t pin_mv = BATTERY_RawMv();
-  /* пин = SB/6 -> пакет = пин * (R408+R409)/R409. Держим мВ до поправки,
-   * иначе раннее деление на 10 теряет 10 мВ и калибровка уезжает. */
+  /* pin = SB/6 -> packet = pin * (R408+R409)/R409. Hold it. mV amended,
+   * lateral 10 lose 10 mV And the calibration goes away.. */
   uint32_t mv = pin_mv * (BAT_DIV_TOP + BAT_DIV_BOT) / BAT_DIV_BOT;
   mv = mv * s_cal_permille / 1000u;
   uint32_t v10 = (mv + 5u) / 10u;
-  if (v10 > 2000u) /* защита от мусора в первые мВ после старта */
+  if (v10 > 2000u) /* Protection from garbage in the first place mV post-launch */
     v10 = 2000u;
 
-  /* Сглаживание как в k1-fw: batAvg -= (batAvg - v)/7. */
+  /* Smoothing as in k1-fw: batAvg -= (batAvg - v)/7. */
   if (s_avg10 == 0)
     s_avg10 = (uint16_t)v10;
   else
@@ -92,7 +92,7 @@ void BATTERY_Calibrate(uint32_t target_mv) {
   if (cal < 100u || cal > 5000u)
     return;
   s_cal_permille = (uint16_t)cal;
-  s_avg10 = 0; /* следующее обновление — уже с новой поправкой */
+  s_avg10 = 0; /* next update — amended */
   BATTERY_Update();
 }
 

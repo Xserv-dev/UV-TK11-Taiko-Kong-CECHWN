@@ -48,7 +48,7 @@ typedef struct {
 
 void UI_ClearStatus();
 void UI_ClearScreen();
-/* Запросить перерисовку активного экрана в основном цикле. */
+/* Request redrawing of the active screen in the main cycle. */
 void UI_RequestRedraw(void);
 
 void PutPixel(uint8_t x, uint8_t y, uint8_t fill);
@@ -65,8 +65,6 @@ void PrintMedium(uint8_t x, uint8_t y, const char *pattern, ...);
 
 void PrintSmallEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                   const char *pattern, ...);
-void PrintTinyEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
-                 const char *pattern, ...);
 void PrintMediumEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                        const char *pattern, ...);
 void PrintBigDigitsEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
@@ -75,11 +73,9 @@ void PrintBiggestDigitsEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                           const char *pattern, ...);
 void PrintSymbolsEx(uint8_t x, uint8_t y, TextPos posLCR, Color color,
                     const char *pattern, ...);
-void UI_SetFontVariant(uint8_t variant);
-uint8_t UI_GetFontVariant(void);
 void FSmall(uint8_t x, uint8_t y, TextPos align, uint32_t frequency);
 
-/* Ширина текста в пикселях (та же, что использует POS_R-выравнивание). */
+/* The width of text in pixels (same, uses POS_R-alignment). */
 uint16_t TextWidthSmall(const char *pattern, ...);
 uint16_t TextWidthMedium(const char *pattern, ...);
 

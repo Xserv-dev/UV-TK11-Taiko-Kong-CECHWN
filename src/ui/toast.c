@@ -6,7 +6,7 @@
 
 #define MAX_EVENTS 3
 #define EVENT_HEIGHT 10
-#define EVENT_SLIDE_SPEED 1 /* пикселей за кадр */
+#define EVENT_SLIDE_SPEED 1 /* pixel-by-frame */
 
 typedef struct {
   char text[28];

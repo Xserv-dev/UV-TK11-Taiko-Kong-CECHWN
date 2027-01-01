@@ -3,13 +3,13 @@
 #include "gpio.h"
 #include "systick.h"
 
-/* Шина I2C на KEY_OUT1/KEY_OUT2, общих с матрицей клавиатуры:
- *   SCL = B9, SDA = B8. Внешние подтяжки 10К на плате есть, поэтому SDA
- *   отпускаем в high-Z на ACK/чтении. */
+/* Sheen I2C on KEY_OUT1/KEY_OUT2, keyboard-matrix:
+ *   SCL = B9, SDA = B8. External suspenders 10There's a K on the board, therefore SDA
+ *   let go high-Z on ACK/reading. */
 #define PIN_RDA_SCL GPIOB9
 #define PIN_RDA_SDA GPIOB8
 
-/* AP8048: GPIO 0x40002000 + reg*4. Бит-бенд — один atomic store. */
+/* AP8048: GPIO 0x40002000 + reg*4. Bit-band — single atomic store. */
 #define GPIO_B_OUT_ADDR 0x4000202Cu
 #define GPIO_B_IN_ADDR 0x40002028u
 #define GPIO_B_IE_ADDR 0x40002030u
@@ -23,24 +23,24 @@
 #define SDA_IE_BB BB_PERIPH(GPIO_B_IE_ADDR, 8)
 #define SDA_OE_BB BB_PERIPH(GPIO_B_OE_ADDR, 8)
 
-#define RDA_ADDR_W 0x22u /* 0x11 << 1: индексный доступ (reg + 16-bit) */
+#define RDA_ADDR_W 0x22u /* 0x11 << 1: indexing (reg + 16-bit) */
 
-/* Регистры RDA5807M. */
+/* Registers RDA5807M. */
 #define RDA_REG_CTRL 0x02u
 #define RDA_REG_TUNE 0x03u
 #define RDA_REG_VOL 0x05u
 
-/* init из стока (RDA5807N/M, ID 0x5808): пассивный кварц 32.768 кГц,
- * band 0 (87..108 МГц), 100 кГц, без RDS. */
+/* init runoff (RDA5807N/M, ID 0x5808): passive quartz 32.768 kHz,
+ * band 0 (87..108 MHz), 100 kHz, without RDS. */
 #define RDA_CTRL_ON 0xC001u
-/* Mute через DMUTE (bit14=0), а не через volume=0: volume=0 переводит
- * выходы LOUT/ROUT в HiZ, и суммирующая точка VOL (RDA + AF BK4819)
- * остаётся без смещения — появляется писк/возня. DHIZ(bit15)=1 и
- * ENABLE(bit0)=1 сохраняем, выходы остаются наведёнными. */
+/* Mute through DMUTE (bit14=0), through volume=0: volume=0 translator
+ * exits LOUT/ROUT into HiZ, summation VOL (RDA + AF BK4819)
+ * remain undisplaced — pops up/bustle. DHIZ(bit15)=1 and
+ * ENABLE(bit0)=1 preserve, exits remain guided. */
 #define RDA_CTRL_MUTE 0x8001u
-/* Принудительный моно (bit13). На этом RDA стерео-поднесущая 38 кГц при
- * низкой частоте DSP заворачивается в звук ~2 кГц — на станции слышен писк.
- * Моно убирает L-R/поднесущую. */
+/* Compulsory mono (bit13). On this RDA stereo-subcarrier 38 kHz upon
+ * low frequency DSP sound ~2 kHz — squeaking.
+ * Mono cleans up. L-R/subcarrier. */
 #define RDA_CTRL_MONO 0x2000u
 #define RDA_VOL_ON 0xC6ADu
 
@@ -52,15 +52,15 @@ static const uint16_t rda_init_n[] = {
 };
 
 static bool s_powered;
-/* Текущее состояние mute (DMUTE): нужно для гейта AUDIO_PA_EN. */
+/* Current status mute (DMUTE): gateway AUDIO_PA_EN. */
 static bool s_muted = true;
-/* Последний выставленный канал: TUNE (REG_03) шлём только при смене канала.
- * Иначе каждый radio_apply() (шумодав/фильтр/смена VFO) заново лочит PLL —
- * слышно приглушение и AGC-рампу на той же частоте. */
+/* The last channel on display: TUNE (REG_03) only when changing the channel.
+ * Otherwise, radio_apply() (noisemaker/filter/shift VFO) elbow PLL —
+ * subdued AGC-ramp on the same frequency. */
 static uint16_t s_last_ch = 0xFFFFu;
 
 static void i2c_delay(void) {
-  /* ~2 us при 48 МГц: ~250 кГц, с запасом для 10К подтяжек. */
+  /* ~2 us upon 48 MHz: ~250 kHz, reserved 10To suspenders.. */
   for (volatile uint8_t i = 0; i < 32u; i++)
     __asm volatile("nop");
 }
@@ -84,7 +84,7 @@ static inline uint8_t sda_read(void) {
   return (uint8_t)((*(volatile uint32_t *)GPIO_B_IN_ADDR >> 8) & 1u);
 }
 
-/* Вернуть обе линии клавиатуре: outputs high (так их держит keyboard.c). */
+/* Return both lines to the keyboard: outputs high (that holds keyboard.c). */
 static void bus_release(void) {
   scl_high();
   SDA_IE_BB = 0;
@@ -171,7 +171,7 @@ static bool rda_write(uint8_t reg, uint16_t value) {
 }
 
 bool RDA5807_Init(void) {
-  /* Линии — outputs high (как их оставляет keyboard_init). */
+  /* Lines — outputs high (how they leave keyboard_init). */
   GpioClrRegBits(GPIO_B_IE, PIN_RDA_SCL | PIN_RDA_SDA);
   GpioSetRegBits(GPIO_B_OE, PIN_RDA_SCL | PIN_RDA_SDA);
   bus_release();
@@ -179,13 +179,13 @@ bool RDA5807_Init(void) {
   s_powered = false;
   s_muted = true;
   s_last_ch = 0xFFFFu;
-  /* После сброса МК чип мог остаться включённым — гасим. */
+  /* After resetting the MK chip could remain on — hasim. */
   return rda_write(RDA_REG_CTRL, 0x0000u);
 }
 
 void RDA5807_Sleep(void) {
-  /* Пишем всегда: чип мог остаться включённым после сброса МК или прямого
-   * теста из UART-консоли. */
+  /* Write always: the chip may remain on after the MK reset or direct
+   * test UART-console. */
   rda_write(RDA_REG_CTRL, 0x0000u);
   s_powered = false;
   s_muted = true;
@@ -194,7 +194,7 @@ void RDA5807_Sleep(void) {
 }
 
 static uint16_t rda_channel(uint32_t f10) {
-  /* band 0: f = 87.0 МГц + CHAN * 100 кГц */
+  /* band 0: f = 87.0 MHz + CHAN * 100 kHz */
   uint32_t ch = f10 / 10000u;
   ch = ch > 870u ? ch - 870u : 0u;
   if (ch > 210u)
@@ -204,7 +204,7 @@ static uint16_t rda_channel(uint32_t f10) {
 
 bool RDA5807_Play(uint32_t f10, bool mute) {
   if (!s_powered) {
-    /* Как в стоке: soft reset, затем пассивный кварц 32.768 кГц. */
+    /* Like a drain.: soft reset, passive quartz 32.768 kHz. */
     if (!rda_write(RDA_REG_CTRL, 0x0002u))
       return false;
     delay_ms(60);
@@ -224,8 +224,8 @@ bool RDA5807_Play(uint32_t f10, bool mute) {
       return false;
   }
 
-  /* Громкость не трогаем (volume 0 → HiZ); глушим битом DMUTE.
-   * Моно форсируем всегда — иначе на станции свистит поднесущая. */
+  /* Let's not touch the volume. (volume 0 → HiZ); deadbeat DMUTE.
+   * We always force Mono. — Otherwise, the subcarrier whistles. */
   rda_write(RDA_REG_VOL, RDA_VOL_ON);
   rda_write(RDA_REG_CTRL,
             (uint16_t)((mute ? RDA_CTRL_MUTE : RDA_CTRL_ON) | RDA_CTRL_MONO));
@@ -237,7 +237,7 @@ bool RDA5807_AudioActive(void) { return s_powered && !s_muted; }
 
 static bool rda_read_reg(uint8_t reg, uint16_t *value) {
   i2c_start();
-  bool ok = i2c_write(0x22u); /* 0x11 << 1: индексный доступ */
+  bool ok = i2c_write(0x22u); /* 0x11 << 1: indexing */
   ok &= i2c_write(reg);
   i2c_start(); /* repeated start */
   ok &= i2c_write(0x23u);

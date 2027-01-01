@@ -27,9 +27,9 @@
 #include "vfo.h"
 #include "vfomenu.h"
 
-/* Бутлоадер входит в режим обновления, когда на старте видит зажатый PTT.
- * Программно эмулируем: прижимаем PTT-выводы (B24 — узел делителя, A24 —
- * бывший вход RX) к земле, GPIO с POR-сбросом, затем NVIC_SystemReset. */
+/* Bootloader enters update mode, when he sees a squirm at the start PTT.
+ * Software emulated: pressed PTT-conclusions (B24 — divider, A24 —
+ * entrance RX) land, GPIO on POR-discharge, later NVIC_SystemReset. */
 
 #define LINE_MAX 40u
 
@@ -95,7 +95,7 @@ static uint32_t parse_hex32(const char *s) {
   return v;
 }
 
-/* "433.5" (МГц) → единицы 10 Гц. */
+/* "433.5" (MHz) → unit 10 Hz. */
 static uint32_t parse_f10(const char *s) {
   uint32_t ip = 0, fr = 0;
   uint8_t fd = 0;
@@ -130,7 +130,7 @@ static uint8_t parse_vfo(const char *s) {
   return (s && (s[0] == 'b' || s[0] == 'B')) ? 1u : 0u;
 }
 
-/* -1 — авто по частоте, -2 — неизвестно. */
+/* -1 — frequency, -2 — unknown. */
 static int8_t parse_filter(const char *s) {
   if (!s)
     return -2;
@@ -150,13 +150,13 @@ static void help(void) {
   debug_println("s lo hi stepkHz | d us | c ms | g n | gl max | w need");
   debug_println("bands loot | menu radio | r rpt | shot | flash | reset");
   debug_println("flinfo fltest cfg save | bl [m|n|t|q val] | mw [on|off] | mon a|b");
-  debug_println("pwr - REG_30 обоих BK (0 = тракт погашен)");
-  debug_println("bat [cal mV] - батарея B25 (мВ/вольты/проценты)");
+  debug_println("pwr - REG_30 both BK (0 = strip)");
+  debug_println("bat [cal mV] - battery B25 (mV/volts/interest)");
   debug_println("hfl | hfn <margin> | hfa <min> | hfd <ms> | hfp <MHz> | hfk l|r | snr");
 }
 
-/* Дамп последнего отрисованного кадра (без повторной отрисовки): 64 строки
- * по 128 символов. Показывает именно то, что уйдёт/ушло в LCD. */
+/* Dump of the last drawn frame (renderless): 64 line
+ * along 128 symbolism. It shows exactly that., leave/gone LCD. */
 static void screen_dump(void) {
   static char row[LCD_WIDTH + 1];
   debug_print("[scr] BEGIN t=");
@@ -183,8 +183,8 @@ static void pin_low(uint8_t ie, uint8_t oe, uint8_t outds, uint8_t out,
 
 static void flash_mode(void) {
   debug_println("[fl] hold PTT low, reset");
-  /* GPIO сбрасывается только по POR — тогда прижатые выводы переживут
-   * NVIC_SystemReset, и бутлоадер увидит «зажатую PTT». */
+  /* GPIO drop off POR — Then the pressed conclusions will survive.
+   * NVIC_SystemReset, and the bootloader will see «pinched PTT». */
   GpioPorSysReset(GPIO_RSTSRC_PORREST);
   pin_low(GPIO_A_IE, GPIO_A_OE, GPIO_A_OUTDS, GPIO_A_OUT, GPIOA24);
   pin_low(GPIO_B_IE, GPIO_B_OE, GPIO_B_OUTDS, GPIO_B_OUT, GPIOB24);
@@ -631,7 +631,7 @@ static void exec(char *line) {
       }
     }
   } else if (eq(c, "rdaw")) {
-    /* rdaw <reg> <hex16> — прямая запись регистра RDA (отладка softmute/blend). */
+    /* rdaw <reg> <hex16> — direct-record RDA (debugging softmute/blend). */
     uint32_t reg = parse_hex32(next_tok(&p));
     uint32_t val = parse_hex32(next_tok(&p));
     bool ok = RDA5807_WriteReg((uint8_t)reg, (uint16_t)val);

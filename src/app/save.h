@@ -4,15 +4,14 @@
 #include "radio.h"
 #include "type.h"
 
-/* Задержка записи после последнего изменения — как SETTINGS_MarkDirty/
- * RADIO_CheckAndSaveVFO в k1-fw (1 с для настроек, 2 с для VFO). Здесь одна
- * общая: всё состояние пишется одним блоком. Записи дописываются в сектор
- * по 64 байта; erase — только когда сектор (4 КБ, ~64 записи) заполнился. */
+/* Delayed recording after last change — how SETTINGS_MarkDirty/
+ * RADIO_CheckAndSaveVFO into k1-fw (1 c, 2 for VFO). There's one here.
+ * general: All state is written in one block.. Records are being written to the sector
+ * along 64 byte; erase — only when the sector (4 KB, ~64 record) full. */
 #define SAVE_DELAY_MS 1000u
-#define SAVE_UI_SETTINGS_VALID 0x80u
 
-/* Всё, что переживает выключение питания. Torch и sql_open не сохраняются:
- * фонарь при старте должен быть погашен, а шумодав — состоянием тракта. */
+/* All right., feed-off. Torch and sql_open persist:
+ * lantern must be extinguished at start, noisemaker — path-state. */
 typedef struct {
   uint8_t contrast;
   uint8_t bl_max; /* BL max, 0..BL_MAX_LEVEL */
@@ -31,10 +30,8 @@ typedef struct {
   uint32_t scan_confirm;
 
   Vfo vfo[2];
-  uint8_t active_vfo; /* bit 0: VFO, bits 1-2: POnMsg, bits 3-6: font, bit 7: UI fields valid */
-  uint8_t battery_text; /* SettingsBatteryTextMode */
-  uint8_t display_inverse;
-  uint8_t menu_carousel;
+  uint8_t active_vfo;
+  uint8_t tx_mode; /* consumes a zeroed byte of the v2 tail padding */
 } SaveData;
 
 void SAVE_Init(void);
@@ -44,7 +41,7 @@ void SAVE_MarkDirty(void);
 void SAVE_Poll(uint32_t now);
 void SAVE_Now(void);
 
-/* Консоль: состояние хранилища, тест записи, дамп текущего снимка. */
+/* Console: storehouse, record, dump. */
 void SAVE_Info(void);
 void SAVE_Test(void);
 void SAVE_Print(void);

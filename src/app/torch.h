@@ -3,8 +3,8 @@
 
 #include "type.h"
 
-/* Фонарь: три белых LED через Q401, управление — GPIOC14 (pin 3, net LED).
- * По умолчанию пин подтянут вверх, поэтому при старте явно гасим. */
+/* Lantern: white LED through Q401, management — GPIOC14 (pin 3, net LED).
+ * By default, the pin is pulled up, So at the start, it's clearly going away.. */
 void TORCH_Init(void);
 void TORCH_Set(bool on);
 bool TORCH_Toggle(void);

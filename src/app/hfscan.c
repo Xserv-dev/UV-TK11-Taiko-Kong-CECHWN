@@ -8,41 +8,42 @@
 #include "delay.h"
 #include "misc.h"
 #include "radio.h"
+#include "scan_scratch.h"
 
-/* Непрерывный проход по вещательным КВ-полосам через апконвертер
- * (RX0 — ПЧ 21.4 МГц, RX1 — гетеродин в TX). Каждый шаг — только
- * перестройка RX1 (RADIO_HfScanTune), RX0/ПЧ и демодулятор AM остаются
- * как выставил RADIO_Apply(). С RX0 читаются RSSI и SNR (REG_0x61).
+/* Continuous passage through broadcasts HF-runway
+ * (RX0 — IF 21.4 MHz, RX1 — heterodyne TX). Every step — only
+ * restructuring RX1 (RADIO_HfScanTune), RX0/IF demodulator AM remain
+ * put out RADIO_Apply(). S RX0 readable RSSI and SNR (REG_0x61).
  *
- * Станции ищутся по SNR (запас над минимумом сегмента + абсолютный мин.),
- * плюс запасные признаки: чистый noise/glitch и RSSI над локальным шумом —
- * на КВ сигнал бывает слышен, когда SNR-регистр уже шумит. Кандидат
- * подтверждается вторым замером. Сетка 2.5 кГц, чтобы попасть в пик между
- * 5-кГц каналами; отметки привязываются к 5-кГц сетке.
- * На экране — только найденные станции палками по SNR 0..30, шкала и
- * стрелка; где станции нет, уровень 0.
- * После прохода LEFT/RIGHT переключают по списку (перестройка только RX1,
- * поэтому мгновенно); PTT/MENU оставляют выбранную частоту в VFO.
+ * Stations searched SNR (margin + landmine.),
+ * plus spare signs: pure noise/glitch and RSSI near-noise —
+ * on HF can be heard, when SNR-register already. Candidate
+ * confirmed by the second measurement. Grid. 2.5 kHz, between
+ * 5-kHz channel; markings are tied to 5-kHz net.
+ * On screen. — only stations found by sticks on SNR 0..30, scale
+ * shooter; stationary, level 0.
+ * After the pass LEFT/RIGHT listing (reconstruction RX1,
+ * henceforth); PTT/MENU leave the selected frequency in VFO.
  *
- * Границы — вещательные «метровые» полосы в пределах КВ-тракта (<18 МГц):
- * выше 18 МГц апконвертер уже не работает (там прямой приём, другой путь). */
+ * Borders — broadcasting «meter» stripe HF-path (<18 MHz):
+ * higher 18 MHz Upconverter is no longer working (direct reception, path). */
 
-#define HF_STEP_F10 250u /* 2.5 кГц: ловим пик между 5-кГц каналами */
+#define HF_STEP_F10 250u /* 2.5 kHz: peak 5-kHz channel */
 #define HF_SETTLE_MS_DEFAULT 8u
 #define HF_SETTLE_MS_MIN 2u
 #define HF_SETTLE_MS_MAX 40u
 #define HF_START_MS 20u
 #define HF_CONFIRM_MS 8u
-#define HF_SNR_MARGIN_DEFAULT 12u /* запас SNR над шумом сегмента */
-#define HF_SNR_MIN_DEFAULT 76u    /* абсолютный минимум SNR */
-#define HF_NOISE_MAX 48u          /* чистый канал: шум BK не выше */
-#define HF_GLITCH_MAX 25u         /* и glitch не выше */
-#define HF_MARK_MAX 128u
+#define HF_SNR_MARGIN_DEFAULT 12u /* stockpile SNR segmental */
+#define HF_SNR_MIN_DEFAULT 76u    /* minimum SNR */
+#define HF_NOISE_MAX 48u          /* clear-channel: noise BK higher */
+#define HF_GLITCH_MAX 25u         /* and glitch higher */
 #define HF_WARM 1u
-#define HF_BUCKETS 16u
-#define HF_MERGE_F10 (HF_STEP_F10 * 4u) /* 10 кГц */
+#define HF_BUCKETS HF_SCRATCH_BUCKETS
+#define HF_MARK_MAX HF_SCRATCH_MARKS
+#define HF_MERGE_F10 (HF_STEP_F10 * 4u) /* 10 kHz */
 #define HF_BAND_NONE 0xFFu
-#define HF_FLOOR_NONE 0xFFFFFFFFu
+#define HF_FLOOR_NONE 0xFFFFu
 #define HF_BW BK4819_FILTER_BW_9k
 #define HF_GRAPH_H 14u
 #define HF_GRAPH_BASE 44u
@@ -50,7 +51,7 @@
 typedef struct {
   const char *name;
   uint32_t start; /* f10 */
-  uint32_t end;   /* f10, включительно */
+  uint32_t end;   /* f10, inclusively */
 } HfBand;
 
 static const HfBand HF_BANDS[] = {
@@ -67,12 +68,7 @@ static const HfBand HF_BANDS[] = {
     {"16m", 17480u * KHZ, 17900u * KHZ},
 };
 #define HF_BAND_COUNT ((uint8_t)ARRAY_SIZE(HF_BANDS))
-
-typedef struct {
-  uint32_t f;
-  uint16_t rssi;
-  uint8_t snr;
-} HfMark;
+_Static_assert(HF_BAND_COUNT == HF_SCRATCH_BANDS, "HF scratch band count mismatch");
 
 static bool s_active;
 static bool s_scanning;
@@ -99,14 +95,13 @@ static uint8_t s_snr_margin = HF_SNR_MARGIN_DEFAULT;
 static uint8_t s_snr_min = HF_SNR_MIN_DEFAULT;
 static uint16_t s_settle_ms = HF_SETTLE_MS_DEFAULT;
 
-/* Порог шума — на каждый сегмент полосы: АЧХ/шум плавно меняются по
- * частоте, один минимум на всю полосу давал бы ложные срабатывания на её
- * краях. */
-static uint32_t s_floor[HF_BAND_COUNT][HF_BUCKETS];
-static uint8_t s_snr_floor[HF_BAND_COUNT][HF_BUCKETS];
-static uint8_t s_warm[HF_BAND_COUNT][HF_BUCKETS];
-
-static HfMark s_marks[HF_MARK_MAX];
+/* Noise threshold — per segment of the strip: frequency response/fluctuate
+ * frequency, One at least for the entire band would give false positives on her
+ * edge. */
+#define s_floor gScanScratch.hf.floor
+#define s_snr_floor gScanScratch.hf.snr_floor
+#define s_warm gScanScratch.hf.warm
+#define s_marks gScanScratch.hf.marks
 static Vfo s_saved[2];
 static uint8_t s_saved_active;
 
@@ -131,13 +126,13 @@ static void read_rx(void) {
   s_rssi = rssi;
   s_noise = noise;
   s_glitch = glitch;
-  /* RADIO_VfoMeasure оставил выбранным RX0; SNR — регистр 0x61 BK4819. */
+  /* RADIO_VfoMeasure left RX0; SNR — register 0x61 BK4819. */
   s_snr = BK4819_GetSNR();
 }
 
 static uint8_t band_buckets(uint8_t band) {
   uint32_t n = band_channels(band);
-  uint32_t b = n / 16u; /* ~16 каналов на сегмент */
+  uint32_t b = n / 16u; /* ~16 channel */
   if (b < 1u)
     b = 1u;
   if (b > HF_BUCKETS)
@@ -161,29 +156,29 @@ static void enter_channel(uint8_t band, uint16_t pos) {
 }
 
 static uint32_t snap5(uint32_t f) {
-  const uint32_t r = HF_STEP_F10 * 2u; /* сетка 5 кГц */
+  const uint32_t r = HF_STEP_F10 * 2u; /* net 5 kHz */
   return ((f + r / 2u) / r) * r;
 }
 
-/* Станция принимается либо по SNR над шумом сегмента, либо по «чистому»
- * каналу (низкие noise/glitch): слабая по SNR несущая с чистым демодом
- * всё равно слышна. */
+/* The station shall be accepted by SNR segmental, either «pure»
+ * channel (lowly noise/glitch): weakly SNR clean-bearer
+ * I can still hear it.. */
 static bool signal_ok(uint8_t snr, uint8_t noise, uint8_t glitch,
                       uint8_t snr_floor, uint8_t margin) {
   if (snr < s_snr_min)
     return false;
   if (snr >= (uint16_t)snr_floor + margin)
     return true;
-  /* Запасной путь только для реально чистого демодулятора: иначе
-   * сканер набивает список неслышимыми «станциями». */
+  /* A backup path only for a really clean demodulator: otherwise
+   * scanner stuffs the list inaudible «station». */
   return noise <= HF_NOISE_MAX && glitch <= HF_GLITCH_MAX;
 }
 
 static void add_mark(uint32_t f, uint16_t rssi, uint8_t snr) {
   if (s_count) {
     HfMark *m = &s_marks[s_count - 1u];
-    /* Одна станция занимает несколько шагов сетки: сливаем соседние
-     * попадания в одну отметку и оставляем точку с лучшим SNR. */
+    /* One station takes several steps of the grid.: drain out
+     * Getting to one point and leaving the point with the best SNR. */
     if (f >= m->f && (f - m->f) <= HF_MERGE_F10) {
       if (snr > m->snr) {
         m->f = f;
@@ -264,7 +259,7 @@ void HFSCAN_Update(void) {
 
   uint32_t now = systick_ms();
 
-  /* В режиме выбора станции раз в 500 мс освежаем RSSI/шум на экране. */
+  /* Station selection once in a while 500 ms refreshing RSSI/screenplay. */
   if (!s_scanning) {
     if ((int32_t)(now - s_next_draw) >= 0) {
       s_next_draw = now + 500u;
@@ -274,8 +269,8 @@ void HFSCAN_Update(void) {
     return;
   }
 
-  /* Экран обновляем не чаще ~10 раз в секунду: перестройка идёт каждые
-   * несколько мс, а SPI дисплея на такой темп не рассчитан. */
+  /* We update the screen no more often. ~10 momentarily: perestroika
+   * few ms, and SPI display at this speed is not designed. */
   if ((int32_t)(now - s_next_draw) >= 0) {
     s_next_draw = now + 100u;
     s_dirty = true;
@@ -284,7 +279,7 @@ void HFSCAN_Update(void) {
     return;
 
   uint8_t bkt = channel_bucket(s_band, s_pos);
-  uint32_t *fr = &s_floor[s_band][bkt];
+  uint16_t *fr = &s_floor[s_band][bkt];
   uint8_t *fs = &s_snr_floor[s_band][bkt];
   uint8_t *warm = &s_warm[s_band][bkt];
 
@@ -350,7 +345,7 @@ bool HFSCAN_Start(void) {
   v->f10 = HF_BANDS[0].start;
   v->mod = RADIO_MOD_AM;
   v->bw = HF_BW;
-  v->step = 5u; /* 5 кГц */
+  v->step = 5u; /* 5 kHz */
   v->gain = AUTO_GAIN_INDEX;
   v->sql_open = false;
   RADIO_Apply();
@@ -363,10 +358,10 @@ bool HFSCAN_Start(void) {
     return false;
   }
 
-  /* RADIO_Apply не должен оставить звук открытым (SIDE-монитор и т.п.):
-   * на время прохода тракт глушим принудительно. AFC на RX0 обязательно
-   * выключаем: SetModulation(AM) её разрешает, и она уводит ПЧ от 21.4 МГц
-   * на предыдущую станцию, портя замеры при перестройке. */
+  /* RADIO_Apply Do not leave the sound open. (SIDE-monitor.p..):
+   * during the passage of the path by force. AFC on RX0 necessarily
+   * switch off: SetModulation(AM) allows it, she takes away IF from 21.4 MHz
+   * previous station, spoiler. */
   BK4819_SelectReceiver(0);
   BK4819_SetAFC(0);
   RADIO_HfSetAudio(false);
@@ -384,8 +379,8 @@ void HFSCAN_Stop(void) {
   s_dirty = false;
 
   RADIO_HfSetAudio(false);
-  /* Дать аудиоусилителю и AF DAC окончательно замолчать, прежде чем
-   * возвращать RX1 из TX (LO) в приём: иначе на выходе слышен щелчок. */
+  /* Give the audio amplifier and AF DAC silence, before
+   * return RX1 from TX (LO) reception: Otherwise you hear a click.. */
   delay_ms(HF_SETTLE_MS_DEFAULT);
   gVfo[0] = s_saved[0];
   gVfo[1] = s_saved[1];
@@ -451,7 +446,7 @@ void HFSCAN_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Пока идёт выбор станции, стрелки листают найденное (с автоповтором). */
+  /* While station selection is underway, shooters leaf through found (autorepeatable). */
   if ((event == KEY_EVENT_PRESS || event == KEY_EVENT_REPEAT) &&
       (key == KEY_LEFT || key == KEY_RIGHT)) {
     station_step(key == KEY_RIGHT ? +1 : -1);
@@ -494,7 +489,7 @@ static uint8_t band_x(uint32_t f, const HfBand *b) {
   return (uint8_t)(x > LCD_WIDTH - 1u ? LCD_WIDTH - 1u : x);
 }
 
-/* SNR BK (REG_0x61) → 0..30, как в s0v4: raw 24..170 → 0..30. */
+/* SNR BK (REG_0x61) → 0..30, like s0v4: raw 24..170 → 0..30. */
 static uint8_t snr_units(uint8_t raw) {
   if (raw <= 24u)
     return 0;
@@ -535,8 +530,8 @@ void HFSCAN_Render(void) {
   PrintBiggestDigitsEx(LCD_WIDTH - 1, 29, POS_R, C_FILL, "%u.%05u", s_f / MHZ,
                        s_f % MHZ);
 
-  /* Палки только для найденных станций: где станции нет — SNR 0 (пусто).
-   * Высота — SNR 0..30, как в s0v4 (raw 24..170 -> 0..30). */
+  /* Sticks only for found stations: stationary — SNR 0 (empty).
+   * Height. — SNR 0..30, like s0v4 (raw 24..170 -> 0..30). */
   const uint8_t base = HF_GRAPH_BASE;
   uint32_t span = b->end - b->start;
   for (uint8_t i = 0; i < s_count; i++) {
@@ -554,7 +549,7 @@ void HFSCAN_Render(void) {
   }
   DrawHLine(0, base, LCD_WIDTH, C_FILL);
 
-  /* Деления шкалы: 25/50/100 кГц в зависимости от полосы. */
+  /* Divisions of the scale: 25/50/100 kHz depending. */
   uint32_t tick = 100u * KHZ;
   if (span < 150u * KHZ)
     tick = 25u * KHZ;
@@ -563,13 +558,13 @@ void HFSCAN_Render(void) {
   for (uint32_t tf = b->start + tick; tf < b->end; tf += tick)
     DrawVLine(band_x(tf, b), base + 1, 1, C_FILL);
 
-  /* Стрелка под шкалой на текущей/выбранной частоте. */
+  /* Arrow under the scale on the current/frequency. */
   uint8_t cx = band_x(s_f, b);
   DrawVLine(cx, base + 1, 1, C_FILL);
   FillRect(cx - 1, base + 2, 3, 1, C_FILL);
   FillRect(cx - 2, base + 3, 5, 1, C_FILL);
 
-  /* Метка верхней границы шкалы SNR. */
+  /* Mark of the upper bound of the scale SNR. */
   PrintSmallEx(0, base - HF_GRAPH_H + 1, POS_L, C_INVERT, "30");
 
   if (!s_scanning && !s_count)

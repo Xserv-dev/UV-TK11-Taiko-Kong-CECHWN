@@ -2,7 +2,6 @@
 
 #include "../driver/debug.h"
 #include "../driver/systick.h"
-#include "../helper/menu.h"
 #include "analyser.h"
 #include "backlight.h"
 #include "fc.h"
@@ -13,19 +12,20 @@
 #include "settings.h"
 #include "spi_flash.h"
 #include "test.h"
+#include <stddef.h>
 #include <string.h>
 
-/* Два сектора 4 КБ в конце SPI NOR (A/B). В отличие от старой схемы
- * (erase всей 4-КБ области на каждую запись), теперь записи ДОПИСЫВАЮТСЯ в
- * активный сектор по 64 байта; erase нужен только когда сектор заполнился
- * (раз в ~64 сохранения). Это и ресурс flash бережёт, и убирает долгий
- * блокирующий erase, из-за которого моргала подсветка при каждом save.
- * Секторы в регионе калибровки/каналов (0x090000..0x0A0FFF) не трогаем. */
+/* Two sectors 4 CB at the end SPI NOR (A/B). Unlike the old scheme.
+ * (erase everywhere 4-CB area for each entry), Recordings are now available in
+ * sector 64 byte; erase You only need it when the area is full.
+ * (once ~64 persistence). It's a resource. flash preserve, and cleans up the long
+ * blocking erase, from-And he shone the lights at every save.
+ * Sectors in the calibration region/channel (0x090000..0x0A0FFF) touchlessly. */
 #define REC_MAGIC 0x3153564Eu /* "NVS1" */
 #define REC_VERSION 2u
 #define SLOT_SIZE 0x1000u
 #define REC_MAX 0xC0u
-#define ENTRY_SIZE 64u /* sizeof(RecHdr) + sizeof(SaveData), выровнено */
+#define ENTRY_SIZE 64u /* sizeof(RecHdr) + sizeof(SaveData), levelly */
 #define SCAN_BOTTOM 0x0B0000u
 
 typedef struct __attribute__((packed)) {
@@ -38,7 +38,9 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(RecHdr) == 16u, "RecHdr must be 16 bytes");
 _Static_assert(sizeof(SaveData) == 48u,
-               "SaveData layout must preserve the existing record size");
+               "TX mode must fit the existing v2 settings record");
+_Static_assert(offsetof(SaveData, tx_mode) == 45u,
+               "TX mode must occupy the existing v2 padding byte");
 _Static_assert(sizeof(SaveData) + sizeof(RecHdr) <= ENTRY_SIZE,
                "SaveData too big for ENTRY_SIZE");
 
@@ -46,9 +48,9 @@ enum { SLOT_EMPTY = 0, SLOT_OURS, SLOT_BROKEN, SLOT_FOREIGN };
 
 typedef struct {
   int state;
-  uint32_t next_off; /* смещение после последней валидной записи */
-  bool appendable;   /* 64 байта по next_off пусты (0xFF) */
-  uint32_t seq;      /* seq последней валидной записи сектора */
+  uint32_t next_off; /* offset after the last valid entry */
+  bool appendable;   /* 64 byte next_off empty (0xFF) */
+  uint32_t seq;      /* seq latest valid sector record */
   SaveData data;
 } SectorScan;
 
@@ -58,9 +60,9 @@ static bool s_ready;
 static bool s_have;
 static SaveData s_cache;
 static uint32_t s_seq;
-static int8_t s_active = -1; /* сектор, в который дописываем */
-static uint16_t s_off;       /* следующее свободное смещение в активном */
-static int8_t s_latest = -1; /* сектор с самой свежей записью */
+static int8_t s_active = -1; /* sector, writeable */
+static uint16_t s_off;       /* the following free displacement in the active */
+static int8_t s_latest = -1; /* freshest-recorded */
 static bool s_pending;
 static uint32_t s_deadline;
 static bool s_saving;
@@ -75,7 +77,7 @@ static uint32_t crc32(const uint8_t *p, uint32_t n) {
   return ~c;
 }
 
-/* Готовы ли ENTRY_SIZE байт по адресу к записи без erase (всё 0xFF). */
+/* Are you ready? ENTRY_SIZE byte erase (everything 0xFF). */
 static bool page_blank(uint32_t addr) {
   uint8_t buf[ENTRY_SIZE];
   if (SpiFlashRead(addr, buf, sizeof(buf)) != 0)
@@ -98,8 +100,8 @@ static bool sector_empty(uint32_t addr) {
   return true;
 }
 
-/* Проход по сектору: собираем цепочку валидных записей с начала. Останавли-
- * ваемся на первой невалидной (оборванная запись при пропаже питания). */
+/* Sector passage: Collect a chain of valid records from the beginning. Stopped.-
+ * We're on the first invalid. (feed-out). */
 static void scan_sector(uint32_t addr, SectorScan *s) {
   s->state = SLOT_EMPTY;
   s->next_off = 0;
@@ -185,14 +187,14 @@ static bool locate(void) {
       (s_cap & (s_cap - 1u)) == 0u)
     base = s_cap - 0x2000u;
   else
-    base = 0x0FE000u; /* минимум 1 МБ: калибровка лежит на 0x090000 */
+    base = 0x0FE000u; /* minimum 1 MB: calibration 0x090000 */
 
   for (uint8_t tries = 0; tries < 16u && base >= SCAN_BOTTOM;
        tries++, base -= SLOT_SIZE) {
     SectorScan a, b;
     scan_sector(base, &a);
     scan_sector(base + SLOT_SIZE, &b);
-    /* Чужой (стоковый) сектор не трогаем: ищем пару без FOREIGN. */
+    /* Alien (stock) sector untouched: pairing FOREIGN. */
     if (a.state == SLOT_FOREIGN || b.state == SLOT_FOREIGN)
       continue;
 
@@ -225,7 +227,7 @@ static bool locate(void) {
         s_active = 1;
         s_off = 0;
       } else {
-        s_active = 0; /* оба битые — первый save переключится на другой */
+        s_active = 0; /* both — first save switch over */
         s_off = 0;
       }
     }
@@ -287,16 +289,12 @@ static void snapshot(SaveData *d) {
   d->scan_margin = (uint8_t)SCAN_Margin();
   d->scan_dwell = SCAN_Dwell();
   d->scan_confirm = SCAN_Confirm();
-  RADIO_SaveVfo(0, &d->vfo[0]);
-  RADIO_SaveVfo(1, &d->vfo[1]);
+  d->vfo[0] = gVfo[0];
+  d->vfo[1] = gVfo[1];
   d->vfo[0].sql_open = false;
   d->vfo[1].sql_open = false;
-  d->active_vfo = (gActiveVfo & 1u) | SAVE_UI_SETTINGS_VALID |
-                  ((uint8_t)SETTINGS_PowerOnMessageGet() << 1) |
-                  ((SETTINGS_FontVariantGet() & 0x0Fu) << 3);
-  d->battery_text = (uint8_t)SETTINGS_BatteryTextModeGet();
-  d->display_inverse = SETTINGS_DisplayInverted();
-  d->menu_carousel = MENU_CarouselEnabled();
+  d->active_vfo = gActiveVfo;
+  d->tx_mode = (uint8_t)RADIO_TxMode();
 }
 
 void SAVE_Now(void) {
@@ -313,7 +311,7 @@ void SAVE_Now(void) {
   SaveData d;
   snapshot(&d);
 
-  /* Ничего не поменялось — не тратим цикл записи. */
+  /* Nothing's changed. — Don't waste the recording cycle. */
   if (s_have && memcmp(&d, &s_cache, sizeof(d)) == 0) {
     s_pending = false;
     s_saving = false;
@@ -321,8 +319,8 @@ void SAVE_Now(void) {
     return;
   }
 
-  /* Куда писать: дописать в активный сектор (без erase), иначе — перейти в
-   * другой сектор с начала (при необходимости с erase). */
+  /* Where to write: fill out (without erase), otherwise — pass over
+   * second sector (if necessary, erase). */
   bool can_append = (s_active >= 0) && (s_off + ENTRY_SIZE <= SLOT_SIZE) &&
                     page_blank(s_slots[s_active] + s_off);
   uint8_t target;
@@ -465,11 +463,6 @@ void SAVE_Print(void) {
   debug_f10(d.vfo[0].f10);
   debug_print(" B ");
   debug_f10(d.vfo[1].f10);
-  debug_hex(" active", d.active_vfo & 1u);
-  debug_hex("[cfg] battery/invert/menu",
-            ((uint32_t)d.battery_text << 16) |
-                ((uint32_t)d.display_inverse << 8) | d.menu_carousel);
-  debug_hex("[cfg] power-on message",
-            (d.active_vfo >> 1) & 0x03u);
-  debug_hex("[cfg] font variant", (d.active_vfo >> 3) & 0x0Fu);
+  debug_hex(" active", d.active_vfo);
+  debug_hex("[cfg] TX mode", d.tx_mode);
 }

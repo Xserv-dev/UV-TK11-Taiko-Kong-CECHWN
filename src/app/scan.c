@@ -10,40 +10,41 @@
 #include "delay.h"
 #include "misc.h"
 #include "radio.h"
+#include "scan_scratch.h"
 #include "save.h"
 
-/* Мультидиапазонный сканер на двух приёмниках. Каналы всех выбранных
- * диапазонов раскладываются в общий список, приёмник v берёт каналы
- * v, v+2, ... — оба тракта загружены равномерно.
+/* Multi-band scanner on two receivers. Channels of all selected
+ * ranges are arranged in a common list, receiver v channel
+ * v, v+2, ... — both paths are evenly loaded.
  *
- * Быстрый проход идёт по RSSI с плавающим порогом — скользящим минимумом
- * по сегменту диапазона (16 сегментов на диапазон, окно ~255 посещений).
- * Это устойчиво к плотному эфиру и медленному изменению АЧХ/уровня шума:
- * средний RSSI в VHF уезжает вверх и слабые станции перестают превышать
- * порог.
+ * A quick pass goes down RSSI floating-threshold — slippery
+ * bandwidth (16 segment, window ~255 visitation).
+ * It is resistant to dense ether and slow change frequency response/noise level:
+ * middle-class RSSI into VHF It moves upwards and the weak stations cease to exceed
+ * threshold.
  *
- * Кандидат подтверждается через 20 мс по noise и glitch BK4819 и должен
- * оставаться чистым ещё пять окон по 10 мс (20..70 мс): эти регистры
- * обновляются раз в ~10 мс и сразу после перестройки читаются
- * нулями/недоселёнными, из-за чего одиночный замер на 20 мс ловил шум как
- * сигнал. Сигнал 172.3 — noise 8..20, glitch 0..30; шум/помеха — noise
- * 49..60, glitch 70..100. При подтверждении — удержание/звук.
- * Подтверждённый канал центрируется по максимуму RSSI (см. refine_center):
- * без этого тракт, идущий по нечётным каналам, держится за боковой скат
- * соседнего 172.3125 и сигнал встаёт не на своё место.
+ * Candidate confirmed through 20 ms along noise and glitch BK4819 should
+ * Stay clean for five more windows. 10 ms (20..70 ms): registers
+ * renewal ~10 ms And immediately after the reconstruction read
+ * zero/deserted, from-Why do you need a single measurement 20 ms noise-catching
+ * signal. Signal. 172.3 — noise 8..20, glitch 0..30; noise/jam — noise
+ * 49..60, glitch 70..100. On confirmation — retention/sound.
+ * The confirmed channel is centered to the maximum. RSSI (centimeter. refine_center):
+ * pathless, odd-channel, sideways
+ * neighbouring 172.3125 And the signal gets in the wrong place..
  *
- * VHF шаг 12.5 кГц (172.3 попадает на сетку ровно; при 25 кГц промах
- * 10 кГц и шумодав не подтверждает). Фильтр RF — автоматический:
- * 118..470 — F430, 470..760 — F600, 760..1300 — F800 (RX0 выше 118 всегда
- * F430: F150 без калибровки варикапов на 145 даёт провал), отдельно для
- * каждого чипа. */
+ * VHF step 12.5 kHz (172.3 netting; upon 25 kHz miss
+ * 10 kHz and noisy). Filter RF — automatic:
+ * 118..470 — F430, 470..760 — F600, 760..1300 — F800 (RX0 higher 118 always
+ * F430: F150 non-calibration 145 fails), separately
+ * chip. */
 
 #define DWELL_US 300u
-/* noise/glitch BK4819 после перестройки выходят на режим ~50–70 мс, а первые
- * 10–40 мс читаются «чистыми» (n 49–52, g 24–43) даже на шумном канале, где
- * устоявшийся фон n≥55, g≥80. Поэтому первое подтверждение берём через
- * 20 мс и требуем 6 чистых окон подряд (20..70 мс): шум отсекается, как
- * только регистры доселятся, а не после лишних 40 мс — скан не тормозит. */
+/* noise/glitch BK4819 post-reconstruction ~50–70 ms, first
+ * 10–40 ms readable «clean» (n 49–52, g 24–43) even on a noisy canal, where
+ * background n≥55, g≥80. Therefore, we take the first confirmation through
+ * 20 ms demand 6 straight-window (20..70 ms): noise, how
+ * Only the registers will survive., Not after all. 40 ms — scan. */
 #define CONFIRM_MS 20u
 #define CONFIRM_STEP_MS 10u
 #define CONFIRM_NEED 6u
@@ -51,18 +52,18 @@
 #define HANG_MS 1000u
 #define HOLD_MAX_MS 30000u
 #define SCAN_MARGIN 8u
-/* Абсолютные пороги подтверждения. Настоящий сигнал даёт noise 8..44 и
- * glitch 0..40, шум/помеха — noise 49..60, glitch 70..100. */
+/* Absolute confirmation thresholds. The real signal is giving noise 8..44 and
+ * glitch 0..40, noise/jam — noise 49..60, glitch 70..100. */
 #define NOISE_MAX 52u
 #define GLITCH_MAX 55u
 #define WARM_STEPS 8u
-#define FLOOR_BUCKETS 16u
+#define FLOOR_BUCKETS SCAN_FLOOR_BUCKETS
 #define HOLD_MAX_F 0xFFF0u
 #define DEFAULT_STEP_IDX 10u
 
-/* Тюнинг через UART (console.c): выдержка на частоте, пауза перед
- * подтверждением, запас RSSI над плавающим порогом и запас шумодава
- * относительно плавающего шума. */
+/* Tuning through UART (console.c): frequency, pause
+ * confirmation, stockpile RSSI over the floating threshold and the supply of noise
+ * float-noise. */
 static uint32_t s_dwell_us = DWELL_US;
 static uint32_t s_confirm_ms = CONFIRM_MS;
 static uint16_t s_margin = SCAN_MARGIN;
@@ -125,7 +126,7 @@ typedef struct {
   uint32_t lo;
   uint32_t hi;
   uint32_t step;
-  uint32_t k; /* индекс канала в общем списке выбранных диапазонов */
+  uint32_t k; /* channel index in the general list of selected ranges */
   uint32_t close_at;
   uint32_t hold_at;
   uint32_t confirm_at;
@@ -134,13 +135,13 @@ typedef struct {
   uint16_t cps_steps;
   uint16_t cps;
   uint16_t rssi;
-  uint16_t cf_r; /* последний замер подтверждения (для UART-диагностики) */
+  uint16_t cf_r; /* confirmation (for UART-diagnosis) */
   uint8_t noise;
   uint8_t glitch;
   uint8_t cf_n, cf_g;
-  uint8_t cf_hits; /* сколько подряд чистых окон уже видели */
-  uint8_t band;   /* позиция в s_run[] */
-  uint8_t bucket; /* сегмент диапазона для плавающих порогов */
+  uint8_t cf_hits; /* How many clean windows have you seen? */
+  uint8_t band;   /* position s_run[] */
+  uint8_t bucket; /* range segment */
   uint8_t filter;
   uint8_t step_idx;
   bool hold;
@@ -150,17 +151,17 @@ typedef struct {
 
 static RxScan s_rx[2];
 
-/* Плавающие пороги RSSI/шума — на каждый приёмник, диапазон и сегмент
- * диапазона. Сегменты нужны, потому что АЧХ/шум плавно меняются по частоте:
- * один порог на весь VHF даёт ложные срабатывания на краях и пропуски в
- * тихих участках. */
-static uint16_t s_floor_rssi[2][BAND_LIST_MAX][FLOOR_BUCKETS];
-static uint8_t s_warm[2][BAND_LIST_MAX][FLOOR_BUCKETS];
-static uint8_t s_age[2][BAND_LIST_MAX][FLOOR_BUCKETS];
+/* Each receiver keeps floor history for its current band. Band transitions
+ * reset the buckets; the two scan modes share this storage with HF scan. */
+ScanScratch gScanScratch;
+#define s_floor_rssi gScanScratch.scan.floor_rssi
+#define s_warm gScanScratch.scan.warm
+#define s_age gScanScratch.scan.age
+static uint8_t s_floor_band[2] = {0xFFu, 0xFFu};
 
-/* Разбиение выбранных диапазонов на каналы: приёмник v берёт каналы
- * v, v+2, v+4, ... — оба тракта делят нагрузку поровну независимо от того,
- * сколько диапазонов выбрано. */
+/* Separation of selected bands into channels: receiver v channel
+ * v, v+2, v+4, ... — Both sides divide the load equally, regardless of,
+ * How many ranges are selected. */
 static uint32_t s_band_start[BAND_LIST_MAX];
 static uint32_t s_band_count[BAND_LIST_MAX];
 static uint32_t s_total;
@@ -168,14 +169,25 @@ static uint32_t s_total;
 static bool s_active;
 static bool s_sel;
 static uint8_t s_sel_idx;
-/* s_split больше не нужен: каналы всех выбранных диапазонов делятся между
- * приёмниками подряд (v, v+2, ...), а не по половинам одного диапазона. */
+/* s_split no longer: channels of all selected ranges are divided between
+ * successively (v, v+2, ...), Not in half of the same range.. */
 
 static uint8_t s_sel_top;
 static uint8_t s_run[BAND_LIST_MAX];
 static uint8_t s_run_n;
 static bool s_dirty;
 static uint16_t s_hits;
+
+static void reset_floor_for_band(uint8_t vfo, uint8_t band) {
+  if (s_floor_band[vfo] == band)
+    return;
+  for (uint8_t i = 0; i < FLOOR_BUCKETS; i++) {
+    s_floor_rssi[vfo][i] = 0;
+    s_warm[vfo][i] = WARM_STEPS;
+    s_age[vfo][i] = 0;
+  }
+  s_floor_band[vfo] = band;
+}
 
 static uint32_t s_new_lo;
 static bool s_edit;
@@ -263,21 +275,21 @@ static void rx_advance(RxScan *r, uint8_t vfo) {
   rx_load(r, vfo, r->k);
 }
 
-/* Подтверждение сигнала по шуму и «дрожанию» (glitch). Оба регистра
- * обновляются раз в ~10 мс, поэтому читать их сразу после перестройки
- * бессмысленно (получим 0); проверяем только после паузы подтверждения.
- * Пороги абсолютные, но разнесены широко: сигнал 172.31 — n=8..20, g=0..30,
- * шум на пустом канале — n>=49, g>=70. */
+/* Confirmation of the noise signal and «quiver» (glitch). Both registers
+ * renewal ~10 ms, Read them immediately after the reconstruction.
+ * pointlessly (get out 0); Check only after the confirmation pause.
+ * Absolute thresholds, broadly: signal 172.31 — n=8..20, g=0..30,
+ * empty-channel — n>=49, g>=70. */
 static bool signal_ok(uint8_t noise, uint8_t glitch) {
   return glitch <= s_glitch_max && noise <= s_noise_margin;
 }
 
-/* Центр сигнала. При переборе вверх RSSI-регистр BK4819 обновляется с
- * задержкой, поэтому сигнал, стоящий ровно на 172.300, часто подтверждается
- * на шаг выше (172.3125) — «инерция». Кроме того, второй тракт ходит по
- * нечётным каналам (v, v+2...), а сигнал на чётном попадает к нему только
- * боковым скатом фильтра. Поэтому после подтверждения сравниваем уже
- * устоявшийся RSSI на ±шаг и переносим удержание в реальный максимум. */
+/* Signal center. As you go up, RSSI-register BK4819 updated
+ * delay, signal, flat-on 172.300, frequently confirmed
+ * step up (172.3125) — «momentum». Besides,, second path
+ * oddway (v, v+2...), And the signal on the even gets to him only
+ * sideways. After the confirmation, we compare
+ * settled RSSI on ±step and transfer retention to the real maximum. */
 #define REFINE_SETTLE_US 2500u
 static uint32_t refine_center(uint8_t vfo, RxScan *r, uint16_t base_rssi,
                               uint8_t base_noise, uint8_t base_glitch,
@@ -303,8 +315,8 @@ static uint32_t refine_center(uint8_t vfo, RxScan *r, uint16_t base_rssi,
       bg = gg;
     }
   }
-  /* Возвращаемся (и даём настройке устояться, чтобы следующий замер
-   * шумодава в rx_hold_tick был валидным). */
+  /* Come back. (And let the setup hold., so that the next measurement
+   * noisemaker rx_hold_tick was valid). */
   RADIO_VfoTune(vfo, best_f);
   __udelay(REFINE_SETTLE_US);
   *out_rssi = best;
@@ -313,9 +325,9 @@ static uint32_t refine_center(uint8_t vfo, RxScan *r, uint16_t base_rssi,
   return best_f;
 }
 
-/* Полоса ПЧ: на переборе узкая (7k), иначе шаг сетки 12.5 кГц меньше полосы
- * 12k и сигнал 172.300 ловится и на соседнем 172.3125 (боковой скат). При
- * удержании расширяем до 12k — звук и loot уже стоят на центре. */
+/* The stripe IF: narrow (7k), net-step 12.5 kHz less-lane
+ * 12k signal 172.300 poach 172.3125 (sideways). Prix
+ * retaining 12k — sound loot They're in the middle.. */
 static void rx_set_bw(uint8_t vfo, BK4819_FilterBandwidth_t bw) {
   BK4819_SelectReceiver(vfo);
   BK4819_SetFilterBandwidth(bw);
@@ -325,8 +337,9 @@ static void rx_scan_tick(RxScan *r, uint8_t vfo) {
   uint32_t now = systick_ms();
   uint8_t b = r->band;
   uint8_t bkt = r->bucket;
+  reset_floor_for_band(vfo, b);
 
-  /* После закрытия шумодава стоим на частоте, потом едем дальше. */
+  /* After closing the noise maker stand on the frequency, Then we move on.. */
   if (r->hang) {
     if ((int32_t)(now - r->hang_at) < 0)
       return;
@@ -338,10 +351,10 @@ static void rx_scan_tick(RxScan *r, uint8_t vfo) {
     return;
   }
 
-  /* Пауза подтверждения выдержана — проверяем RSSI+noise+glitch. Одно
-   * 10-мс окно на загруженном диапазоне часто оказывается чистым случайно,
-   * поэтому требуем несколько чистых окон подряд (сглаживаем «фронт»
-   * открытия шумодава). */
+  /* Confirmation pause sustained — testable RSSI+noise+glitch. One.
+   * 10-ms A window on a loaded range is often clean by accident,
+   * Therefore, we require several clean windows in a row. (smooth «front»
+   * noisemaking). */
   if (r->pending) {
     if ((int32_t)(now - r->confirm_at) < 0)
       return;
@@ -354,7 +367,7 @@ static void rx_scan_tick(RxScan *r, uint8_t vfo) {
     r->cf_r = rssi;
     r->cf_n = noise;
     r->cf_g = glitch;
-    if (rssi >= (uint16_t)(s_floor_rssi[vfo][b][bkt] + s_margin) &&
+    if (rssi >= (uint16_t)(s_floor_rssi[vfo][bkt] + s_margin) &&
         signal_ok(noise, glitch)) {
       if (++r->cf_hits < s_confirm_need) {
         r->confirm_at = now + CONFIRM_STEP_MS;
@@ -380,8 +393,8 @@ static void rx_scan_tick(RxScan *r, uint8_t vfo) {
       s_dirty = true;
       return;
     }
-    if (s_floor_rssi[vfo][b][bkt] < HOLD_MAX_F)
-      s_floor_rssi[vfo][b][bkt]++;
+    if (s_floor_rssi[vfo][bkt] < HOLD_MAX_F)
+      s_floor_rssi[vfo][bkt]++;
     r->pending = false;
     r->cf_hits = 0;
     rx_advance(r, vfo);
@@ -405,13 +418,13 @@ static void rx_scan_tick(RxScan *r, uint8_t vfo) {
   r->glitch = glitch;
   cps_tick(r);
 
-  uint16_t *fr = &s_floor_rssi[vfo][b][bkt];
-  uint8_t *warm = &s_warm[vfo][b][bkt];
-  uint8_t *age = &s_age[vfo][b][bkt];
+  uint16_t *fr = &s_floor_rssi[vfo][bkt];
+  uint8_t *warm = &s_warm[vfo][bkt];
+  uint8_t *age = &s_age[vfo][bkt];
 
-  /* Порог RSSI — не среднее, а скользящий минимум по сегменту (~255
-   * посещений). В плотном эфире среднее уезжает вверх, и слабая станция
-   * 162.975 (+15..20 над локальной базой) перестаёт превышать порог. */
+  /* Thread RSSI — non-average, (a) a moving minimum by segment (~255
+   * visitation). In dense air, the average goes up., weak-station
+   * 162.975 (+15..20 overbase) ceases to exceed the threshold. */
   if (*warm) {
     (*warm)--;
     if (!*fr || rssi < *fr)
@@ -421,8 +434,8 @@ static void rx_scan_tick(RxScan *r, uint8_t vfo) {
   }
 
   if (rssi >= (uint16_t)(*fr + s_margin)) {
-    /* Кандидат: через паузу подтверждения проверим noise/glitch — сразу
-       после перестройки эти регистры ещё не обновились (читаются нулями). */
+    /* Candidate: After the confirmation pause, check. noise/glitch — immediately
+       After the reconstruction, these registers have not yet been updated. (zero). */
     r->pending = true;
     r->cf_hits = 0;
     r->confirm_at = now + s_confirm_ms;
@@ -504,8 +517,8 @@ static bool scan_start_impl(int8_t only) {
   s_saved[1] = gVfo[1];
   s_saved_active = gActiveVfo;
 
-  /* Плоский список каналов: каждый диапазон занимает свой непрерывный
-   * участок, а приёмник v берёт каналы v, v+2, ... */
+  /* Flat list of channels: Each range occupies its continuous
+   * plot, receiver v channel v, v+2, ... */
   s_total = 0;
   for (uint8_t i = 0; i < n; i++) {
     uint8_t step_idx = 0;
@@ -522,13 +535,7 @@ static bool scan_start_impl(int8_t only) {
   }
 
   for (uint8_t v = 0; v < 2u; v++) {
-    for (uint8_t i = 0; i < BAND_LIST_MAX; i++) {
-      for (uint8_t j = 0; j < FLOOR_BUCKETS; j++) {
-        s_floor_rssi[v][i][j] = 0;
-        s_warm[v][i][j] = WARM_STEPS;
-        s_age[v][i][j] = 0;
-      }
-    }
+    s_floor_band[v] = 0xFFu;
   }
 
   s_rx[0].k = 0;
@@ -548,7 +555,7 @@ static bool scan_start_impl(int8_t only) {
   }
   gActiveVfo = 0;
   RADIO_ScanPrepare();
-  /* Автофильтр выставит сама перестройка (RADIO_VfoTune). */
+  /* Autofilter will expose the restructuring itself (RADIO_VfoTune). */
   for (uint8_t i = 0; i < 2u; i++) {
     RADIO_VfoTune(i, s_rx[i].f);
     s_rx[i].filter = gVfo[i].filter;
@@ -628,8 +635,8 @@ void SCAN_Update(void) {
   }
 }
 
-/* Состояние обоих трактов в UART: f band rssi noise noise_floor rssi_floor
- * cps state. Удобно для отладки с живым эфиром. */
+/* Condition of both tracts in UART: f band rssi noise noise_floor rssi_floor
+ * cps state. Convenient for live debugging. */
 void SCAN_PrintState(void) {
   for (uint8_t i = 0; i < 2u; i++) {
     RxScan *r = &s_rx[i];
@@ -653,7 +660,7 @@ void SCAN_PrintState(void) {
     debug_putc('/');
     debug_u32(r->cf_hits);
     debug_print(" rf=");
-    debug_u32(s_floor_rssi[i][r->band][r->bucket]);
+    debug_u32(s_floor_rssi[i][r->bucket]);
     debug_print(" cps=");
     debug_u32(r->cps);
     debug_print(" sql=");
@@ -664,7 +671,7 @@ void SCAN_PrintState(void) {
   }
 }
 
-/* --- Выбор диапазонов --------------------------------------------------- */
+/* --- Selection of ranges --------------------------------------------------- */
 
 static void sel_move(int8_t dir) {
   uint8_t n = BANDS_Count();
@@ -897,7 +904,7 @@ static void sel_key(KEY_Code_t key, KEY_State_t event) {
   }
 }
 
-/* --- Клавиши сканера ---------------------------------------------------- */
+/* --- Scanner keys ---------------------------------------------------- */
 
 static uint8_t target_rx(void) {
   if (s_rx[0].hold)
@@ -1013,7 +1020,7 @@ void SCAN_HandleKey(KEY_Code_t key, KEY_State_t event) {
   }
 }
 
-/* --- Отрисовка ---------------------------------------------------------- */
+/* --- Painting ---------------------------------------------------------- */
 
 static uint8_t step_decimals(uint32_t step) {
   uint8_t tz = 0u;
@@ -1140,7 +1147,7 @@ static void render_scan(void) {
 
     PrintSmallEx(0, dy, POS_L, C_FILL, "r%u n%u g%u t%u", r->rssi, r->noise,
                  r->glitch,
-                 (unsigned)(s_floor_rssi[i][r->band][r->bucket] + s_margin));
+                 (unsigned)(s_floor_rssi[i][r->bucket] + s_margin));
     PrintSmallEx(LCD_WIDTH - 1, dy, POS_R, C_FILL, "%s", rx_state(r));
   }
 

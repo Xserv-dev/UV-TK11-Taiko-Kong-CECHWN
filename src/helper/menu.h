@@ -19,7 +19,6 @@ typedef struct MenuItem {
   Menu *submenu;
   bool (*action)(const struct MenuItem *item, KEY_Code_t key,
                  KEY_State_t state);
-  bool arrows_change_value;
 } MenuItem;
 
 struct Menu {
@@ -35,16 +34,14 @@ struct Menu {
   uint8_t y;
   uint8_t width;
   uint8_t height;
-  bool border;      /* рисовать рамку по периметру */
-  bool inset;       /* отступ содержимого от края (1 px) */
-  bool title_in_box; /* заголовок внутри области + разделитель */
+  bool border;      /* frame */
+  bool inset;       /* margin (1 px) */
+  bool title_in_box; /* header + divider */
 };
 
 void MENU_Init(Menu *menu);
 void MENU_Deinit(void);
 bool MENU_IsActive(void);
-void MENU_SetCarouselEnabled(bool enabled);
-bool MENU_CarouselEnabled(void);
 void MENU_Render(void);
 bool MENU_HandleInput(KEY_Code_t key, KEY_State_t state);
 bool MENU_Back(void);

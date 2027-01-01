@@ -10,9 +10,9 @@
 #include "radio.h"
 #include "scan.h"
 
-/* Экран TESTING: оба приёмника в RX/FM/12k, управление напрямую через
- * RADIO_Vfo*, без VFO/сканера/loot. Замер раз в 500 мс; по UART — сводка
- * (r=... n=... g=...) и перебор диапазона с итогом "шагов/с". */
+/* Screen TESTING: both RX/FM/12k, direct control
+ * RADIO_Vfo*, without VFO/scanner/loot. Freeze once 500 ms; along UART — summary
+ * (r=... n=... g=...) round-up "step/on". */
 
 #define TEST_MEAS_MS 500u
 #define SWEEP_DEFAULT_STEP_KHZ 25u
@@ -90,8 +90,8 @@ void TEST_Tune(uint8_t vfo, uint32_t f10) {
   s_dirty = true;
 }
 
-/* Точная перестройка: с импульсом VCO-калибровки, как в apply_rx().
- * Нужна для замеров на УВЧ, где одного SetFrequency недостаточно. */
+/* Accurate restructuring: pulsed VCO-calibration, like apply_rx().
+ * I need to measure on RF, alone SetFrequency insufficiently. */
 void TEST_RetuneCal(uint8_t vfo) {
   if (vfo > 1u)
     return;

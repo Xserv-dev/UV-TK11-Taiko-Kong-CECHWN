@@ -5,9 +5,9 @@
 #include "menu.h"
 #include "misc.h"
 
-/* Меню настроек анализатора: быстрый доступ к регистрам BK4819, которые
- * влияют на АЧХ, шумодав и поведение тракта при перестройке. Порядок и
- * состав — как в k1-fw. */
+/* Analyzer settings menu: quick access to registers BK4819, which
+ * influence frequency response, noisemaker and path behavior during restructuring. Order and
+ * composition — like k1-fw. */
 
 static bool inMenu;
 static uint8_t s_rx;
@@ -16,9 +16,9 @@ typedef struct {
   const char *name;
   uint8_t reg;
   uint8_t shift;
-  uint8_t width;   /* битовая ширина поля; 0 = весь регистр */
-  uint16_t maxVal; /* 0 = без ограничения */
-  uint16_t step;   /* шаг изменения / делитель для отображения */
+  uint8_t width;   /* bitwidth; 0 = register */
+  uint16_t maxVal; /* 0 = limitlessly */
+  uint16_t step;   /* step / divider */
 } RegDesc;
 
 static const RegDesc regDescs[] = {

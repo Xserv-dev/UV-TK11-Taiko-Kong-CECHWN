@@ -6,9 +6,9 @@
 
 static volatile uint32_t ms_ticks __attribute__((section(".critical"))) = 0;
 
-/* Тот же тик нужен SDK-таймаутам (timeout.o): TimeOutSet/IsTimeOut
-   читают gSysTick, который инкрементит weak-функция systick_interrupt.
-   Без этого таймауты вроде ClkUseOsc32kCheckRc48m не истекают никогда. */
+/* Same tic you need. SDK-timeout (timeout.o): TimeOutSet/IsTimeOut
+   read gSysTick, incremental weak-function systick_interrupt.
+   Without that timeout, sort of. ClkUseOsc32kCheckRc48m never expire. */
 extern void systick_interrupt(void) __attribute__((weak));
 
 void SysTick_Handler(void) {
@@ -26,12 +26,12 @@ void delay_ms(uint32_t ms) {
 }
 
 void systick_init(void) {
-  /* .critical — NOLOAD и Reset_Handler её не обнуляет, поэтому ms_ticks после
-   * холодного старта (и после soft reset) содержит мусор/время прошлой
-   * прошивки. Абсолютные сравнения вида `now - 0` из-за этого ломаются:
-   * у значения с установленным битом 31 разность отрицательна, и, например,
-   * периодическая перерисовка сканера не срабатывает. Счётчик — наш, его
-   * можно и нужно начинать с нуля. */
+  /* .critical — NOLOAD and Reset_Handler It doesn't reset., therefore ms_ticks later
+   * cold-start (after soft reset) rubbish/past
+   * firmware. Absolute species comparisons `now - 0` from-they break:
+   * bitwise 31 negative, and, for example,
+   * Periodic scanning does not work.. Counter. — ours, his
+   * You can and should start from scratch.. */
   ms_ticks = 0;
   SYST_RVR = 48000 - 1; /* 48MHz system clock (96M / 2) */
   SYST_CVR = 0;

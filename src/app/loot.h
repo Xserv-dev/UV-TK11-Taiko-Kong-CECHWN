@@ -4,14 +4,14 @@
 #include "../driver/keyboard.h"
 #include "type.h"
 
-/* Список находок (loot) в духе rt880-fw: частота, время/длительность,
- * модуляция/полоса, пик RSSI, чёрный/белый список. Хранится в RAM. */
-#define LOOT_SIZE_MAX 100
+/* List of finds (loot) spirit rt880-fw: frequency, time/duration,
+ * modulation/strip, peak RSSI, black/whitelist. Stored in RAM. */
+#define LOOT_SIZE_MAX 64
 
 typedef struct {
-  uint32_t f;            /* 10 Гц */
-  uint16_t last_time;    /* сек (systick_ms()/1000) */
-  uint16_t duration;     /* сек, накопительно */
+  uint32_t f;            /* 10 Hz */
+  uint16_t last_time;    /* sec (systick_ms()/1000) */
+  uint16_t duration;     /* sec, accumulatively */
   uint8_t modulation : 3;
   uint8_t bw : 3;
   uint8_t radio : 2;
@@ -46,7 +46,7 @@ void LOOT_ToggleBlacklist(Loot *item);
 void LOOT_ToggleWhitelist(Loot *item);
 uint32_t LOOT_SecondsAgo(const Loot *item);
 
-/* Экран списка находок. */
+/* Discovery list screen. */
 bool LOOT_IsActive(void);
 void LOOT_Open(void);
 void LOOT_HandleKey(KEY_Code_t key, KEY_State_t event);

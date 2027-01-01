@@ -2,37 +2,49 @@
 
 #include "gpio.h"
 
-/* Полярность RX_LED на плате: 1 — высокий уровень зажигает (как фонарь на
- * соседнем C14), 0 — низкий. Если LED ведёт себя инверсно — поменять здесь. */
-#define RXLED_ON_LEVEL 1
+#define RXLED_PIN GPIOC13
+#define TXLED_PIN GPIOC12
+#define STATUS_LED_ON_LEVEL 1
 
-static bool s_on;
+static bool s_rx_on;
+static bool s_tx_on;
 
-static void drive(bool on) {
-  GpioClrRegBits(GPIO_C_IE, GPIOC13);
-  GpioSetRegBits(GPIO_C_OE, GPIOC13);
-  GpioClrRegBits(GPIO_C_OUTDS, GPIOC13);
-#if RXLED_ON_LEVEL
+static void drive(uint32_t pin, bool on) {
+  GpioClrRegBits(GPIO_C_IE, pin);
+  GpioSetRegBits(GPIO_C_OE, pin);
+  GpioClrRegBits(GPIO_C_OUTDS, pin);
+#if STATUS_LED_ON_LEVEL
   if (on)
-    GpioSetRegBits(GPIO_C_OUT, GPIOC13);
+    GpioSetRegBits(GPIO_C_OUT, pin);
   else
-    GpioClrRegBits(GPIO_C_OUT, GPIOC13);
+    GpioClrRegBits(GPIO_C_OUT, pin);
 #else
   if (on)
-    GpioClrRegBits(GPIO_C_OUT, GPIOC13);
+    GpioClrRegBits(GPIO_C_OUT, pin);
   else
-    GpioSetRegBits(GPIO_C_OUT, GPIOC13);
+    GpioSetRegBits(GPIO_C_OUT, pin);
 #endif
 }
 
 void RXLED_Init(void) {
-  drive(false);
-  s_on = false;
+  drive(RXLED_PIN, false);
+  drive(TXLED_PIN, false);
+  s_rx_on = false;
+  s_tx_on = false;
 }
 
 void RXLED_Set(bool on) {
-  if (on == s_on)
+  if (on == s_rx_on)
     return;
-  drive(on);
-  s_on = on;
+  s_rx_on = on;
+  if (!s_tx_on)
+    drive(RXLED_PIN, on);
+}
+
+void RXLED_SetTx(bool on) {
+  if (on == s_tx_on)
+    return;
+  s_tx_on = on;
+  drive(TXLED_PIN, on);
+  drive(RXLED_PIN, !on && s_rx_on);
 }

@@ -5,32 +5,27 @@
 #include "systick.h"
 #include <string.h>
 
-/* ── Пины ──────────────────────────────────────────────────────────────── */
+/* ── Pins ──────────────────────────────────────────────────────────────── */
 #define PIN_CS GPIOB3
 #define PIN_DC GPIOB2
 
 static inline void DC_Lo(void) {
   GpioClrRegBits(GPIO_B_OUT, PIN_DC);
-} /* команда */
+} /* team */
 static inline void DC_Hi(void) {
   GpioSetRegBits(GPIO_B_OUT, PIN_DC);
-} /* данные  */
+} /* data  */
 
 /* ── Framebuffer ────────────────────────────────────────────────────────── */
 uint8_t gFrameBuffer[FRAME_LINES][LCD_WIDTH];
 uint8_t gLineChanged[FRAME_LINES];
 uint8_t gRedrawScreen = TRUE;
 
-/* Копия того, что реально отправлено в LCD: строка не шлётся, если её
- * содержимое не изменилось (иначе экран обновляется вхолостую). */
-static uint8_t s_lcd_shadow[FRAME_LINES][LCD_WIDTH];
-static bool s_shadow_valid;
-
-/* ── Инициализация GPIO ──────────────────────────────────────────────────── */
+/* ── Initialization GPIO ──────────────────────────────────────────────────── */
 static void gpio_init(void) {
   ClkModuleGateEn(GPIO_CLK_GATE_EN);
 
-  /* CS=B3, DC=B2 как выходы */
+  /* CS=B3, DC=B2 exit */
   GpioClrRegBits(GPIO_B_IE, PIN_CS | PIN_DC);
   GpioSetRegBits(GPIO_B_OE, PIN_CS | PIN_DC);
   GpioSetRegBits(GPIO_B_OUT, PIN_CS);
@@ -39,7 +34,7 @@ static void gpio_init(void) {
 
 static inline void spi_write(uint8_t b) { SPI_Write(b); }
 
-/* ── Команды ST7565 ─────────────────────────────────────────────────────── */
+/* ── Teams. ST7565 ─────────────────────────────────────────────────────── */
 #define CMD_SOFTWARE_RESET 0xE2
 #define CMD_BIAS_1_9 0xA2
 #define CMD_COM_NORMAL 0xC0
@@ -70,9 +65,9 @@ static void send_cmds(const uint8_t *cmds, uint8_t n) {
   SPI_DeselectAll();
 }
 
-/* ── Отправка строки (CS уже выставлен) ────────────────────────────────── */
+/* ── Sending a line (CS already on display) ────────────────────────────────── */
 static void flush_line(uint8_t line) {
-  /* адрес строки и колонки (offset 4 — стандартный для ST7565) */
+  /* line address (offset 4 — standard ST7565) */
   DC_Lo();
   spi_write(0xB0 | line);
   spi_write(0x10 | ((4 >> 4) & 0x0F));
@@ -84,7 +79,7 @@ static void flush_line(uint8_t line) {
     spi_write(src[i]);
 }
 
-/* ── Публичный API ──────────────────────────────────────────────────────── */
+/* ── Public API ──────────────────────────────────────────────────────── */
 
 void ST7565_MarkLineDirty(uint8_t line) {
   if (line < FRAME_LINES)
@@ -99,7 +94,6 @@ void ST7565_MarkRegionDirty(uint8_t start, uint8_t end) {
 void ST7565_ForceFullRedraw(void) {
   memset(gLineChanged, 1, sizeof(gLineChanged));
   gRedrawScreen = TRUE;
-  s_shadow_valid = FALSE;
 }
 
 void ST7565_FillScreen(uint8_t value) {
@@ -110,16 +104,12 @@ void ST7565_FillScreen(uint8_t value) {
 void ST7565_Blit(void) {
   bool send = FALSE;
   for (uint8_t l = 0; l < FRAME_LINES; l++) {
-    if (!gLineChanged[l])
-      continue;
-    if (!s_shadow_valid ||
-        memcmp(gFrameBuffer[l], s_lcd_shadow[l], LCD_WIDTH) != 0) {
+    if (gLineChanged[l]) {
       send = TRUE;
       break;
     }
   }
   if (!send) {
-    memset(gLineChanged, 0, sizeof(gLineChanged));
     gRedrawScreen = FALSE;
     return;
   }
@@ -127,30 +117,19 @@ void ST7565_Blit(void) {
   SPI_SelectChip(SPI_LCD);
   for (uint8_t l = 0; l < FRAME_LINES; l++) {
     if (gLineChanged[l]) {
-      if (!s_shadow_valid ||
-          memcmp(gFrameBuffer[l], s_lcd_shadow[l], LCD_WIDTH) != 0) {
-        flush_line(l);
-        memcpy(s_lcd_shadow[l], gFrameBuffer[l], LCD_WIDTH);
-      }
+      flush_line(l);
       gLineChanged[l] = FALSE;
     }
   }
   SPI_DeselectAll();
-  s_shadow_valid = TRUE;
   gRedrawScreen = FALSE;
 }
 
 void ST7565_BlitLine(unsigned line) {
   if (line >= FRAME_LINES || !gLineChanged[line])
     return;
-  if (s_shadow_valid &&
-      memcmp(gFrameBuffer[line], s_lcd_shadow[line], LCD_WIDTH) == 0) {
-    gLineChanged[line] = FALSE;
-    return;
-  }
   SPI_SelectChip(SPI_LCD);
   flush_line(line);
-  memcpy(s_lcd_shadow[line], gFrameBuffer[line], LCD_WIDTH);
   SPI_DeselectAll();
   gLineChanged[line] = FALSE;
 }
@@ -176,10 +155,6 @@ void ST7565_SetContrast(uint8_t contrast) {
   SPI_DeselectAll();
 }
 
-void ST7565_SetInvert(bool inverted) {
-  send_cmd(inverted ? 0xA7u : CMD_NORMAL_DISPLAY);
-}
-
 void ST7565_Init(void) {
   SPI_Init();
   gpio_init();
@@ -193,7 +168,7 @@ void ST7565_Init(void) {
   };
   send_cmds(init_seq, sizeof(init_seq));
 
-  /* контраст и питание — всё через send_cmd */
+  /* contrast — through send_cmd */
   send_cmd(CMD_SET_EV);
   send_cmd(26);
 
@@ -214,8 +189,8 @@ void ST7565_Init(void) {
   ST7565_SetContrast(10);
 }
 
-/* Подсветка на A12: пинмукс SPIM сбивает настройку, поэтому каждый раз
- * заново переводим пин в GPIO-выход. */
+/* Lighting up A12: pinmukse SPIM knock down, So every time
+ * re-pin GPIO-exit. */
 static bool s_backlight;
 
 void ST7565_Backlight(bool on) {

@@ -11,8 +11,8 @@ static void config_pin(void) {
 }
 
 void TORCH_Init(void) {
-  /* C14 по умолчанию занят SWDIO (функция SW); возвращаем C12/C13/C14 в GPIO,
-   * иначе запись в OE/OUT игнорируется и фонарь остаётся в состоянии pull-up. */
+  /* C14 default SWDIO (function SW); return C12/C13/C14 into GPIO,
+   * record OE/OUT Ignored and the lantern remains in place pull-up. */
   GpioSwIoConfig(0xFF);
   config_pin();
   GpioClrRegBits(GPIO_C_OUT, GPIOC14);

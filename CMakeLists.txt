@@ -1,70 +1,182 @@
 cmake_minimum_required(VERSION 3.22)
 
-set(CMAKE_TOOLCHAIN_FILE
-    "${CMAKE_CURRENT_LIST_DIR}/arm-none-eabi-toolchain.cmake"
-    CACHE FILEPATH "ARM GNU toolchain" FORCE)
-
-project(tk11_cechwn C ASM)
-
-option(TK11_EMULATOR_AUDIO "Use the virtual RX audio mailbox for emulator builds" OFF)
-
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
-file(GLOB_RECURSE TK11_C_SOURCES CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
-file(GLOB_RECURSE TK11_HEADERS CONFIGURE_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
 
-set(TK11_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/CMSIS/Include")
-foreach(header IN LISTS TK11_HEADERS)
-    get_filename_component(header_dir "${header}" DIRECTORY)
-    list(APPEND TK11_INCLUDE_DIRS "${header_dir}")
-endforeach()
-list(REMOVE_DUPLICATES TK11_INCLUDE_DIRS)
-
-add_executable(tk11-cechwn ${TK11_C_SOURCES} start.s)
-target_include_directories(tk11-cechwn PRIVATE ${TK11_INCLUDE_DIRS})
-target_compile_definitions(tk11-cechwn PRIVATE
-    CECHWN_TK11_PORT=1
-    PRINTF_DISABLE_SUPPORT_FLOAT
-    PRINTF_DISABLE_SUPPORT_EXPONENTIAL
-    PRINTF_DISABLE_SUPPORT_LONG_LONG
-    PRINTF_DISABLE_SUPPORT_PTRDIFF_T)
-if(TK11_EMULATOR_AUDIO)
-    target_compile_definitions(tk11-cechwn PRIVATE CECHWN_EMULATOR_AUDIO=1)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Debug")
 endif()
-target_compile_options(tk11-cechwn PRIVATE
-    -mcpu=cortex-m3
-    -mthumb
-    -Os
-    -flto
-    -Wall
-    -Wextra
-    -Werror=redundant-decls
-    -ffunction-sections
-    -fdata-sections
-    $<$<COMPILE_LANGUAGE:C>:-std=c11>)
 
-target_link_options(tk11-cechwn PRIVATE
-    -mcpu=cortex-m3
-    -mthumb
-    -flto
-    -nostartfiles
-    "-T${CMAKE_CURRENT_SOURCE_DIR}/linker.ld"
-    "-L${CMAKE_CURRENT_SOURCE_DIR}"
-    "-Wl,--gc-sections"
-    "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/tk11-cechwn.map")
-target_link_libraries(tk11-cechwn PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/external/driver.a"
-    c
-    gcc)
+set(CMAKE_PROJECT_NAME f4hwn)
 
-add_custom_command(TARGET tk11-cechwn POST_BUILD
-    COMMAND "${CMAKE_OBJCOPY}" -O binary
-            "$<TARGET_FILE:tk11-cechwn>"
-            "${CMAKE_CURRENT_BINARY_DIR}/tk11-cechwn.bin"
-    COMMAND "${CMAKE_SIZE}" "$<TARGET_FILE:tk11-cechwn>"
-    COMMENT "Generating TK11 firmware image"
-    VERBATIM)
+# Enable compile command to ease indexing with e.g. clangd
+set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
+
+project(${CMAKE_PROJECT_NAME})
+message("Build type: " ${CMAKE_BUILD_TYPE})
+
+enable_language(C ASM)
+
+option(DEV "Prepare the rolling CECHWN development firmware" OFF)
+
+find_package(Git QUIET)
+set(BUILD_COMMIT "nogit")
+if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE BUILD_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    if(NOT BUILD_COMMIT)
+        set(BUILD_COMMIT "nogit")
+    endif()
+endif()
+
+if(ENABLE_FEAT_F4HWN)
+    if(NOT AUTHOR_STRING_1)
+        set(AUTHOR_STRING_1 "EGZUMER")
+    endif()
+    if(NOT AUTHOR_STRING_2)
+        set(AUTHOR_STRING_2 "F4HWN")
+    endif()
+    if(NOT VERSION_STRING_1)
+        set(VERSION_STRING_1 "v0.22")
+    endif()
+    if(NOT VERSION_STRING_2)
+        set(VERSION_STRING_2 "v4.2")
+    endif()
+    if(NOT EDITION_STRING)
+        set(EDITION_STRING "Custom")
+    endif()
+    if(NOT AUTHOR_STRING)
+        set(AUTHOR_STRING "${AUTHOR_STRING_1}+${AUTHOR_STRING_2}")
+    endif()
+    if(NOT VERSION_STRING)
+        set(VERSION_STRING ${VERSION_STRING_2})
+    endif()
+else()
+    if(NOT AUTHOR_STRING)
+        set(AUTHOR_STRING "EGZUMER")
+    endif()
+    if(NOT VERSION_STRING)
+        set(VERSION_STRING "NOGIT")
+    endif()
+endif()
+
+if(TARGET)
+    set(EXE_NAME ${TARGET})
+else()
+    set(EXE_NAME "firmware")
+endif()
+
+if(DEV)
+    if(NOT "${TARGET}" STREQUAL "f4hwn.cechwn")
+        message(FATAL_ERROR "DEV is only supported for the CECHWN target")
+    endif()
+    set(DISPLAY_VERSION_STRING_2 "${VERSION_STRING_2} Dev")
+else()
+    set(DISPLAY_VERSION_STRING_2 "${VERSION_STRING_2}")
+endif()
+
+message("EXE_NAME = " ${EXE_NAME})
+message("Development build = " ${DEV})
+
+add_executable(${EXE_NAME})
+
+add_subdirectory(Drivers)
+add_subdirectory(Core)
+add_subdirectory(App)
+
+target_link_libraries(${EXE_NAME} Core App)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(PRINTF_FORMAT_CHECK_ARGS
+    --source-root "${CMAKE_SOURCE_DIR}/App"
+)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    list(APPEND PRINTF_FORMAT_CHECK_ARGS --define DEBUG)
+endif()
+add_custom_target(check_printf_formats
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_SOURCE_DIR}/cmake/check_printf_formats.py"
+            ${PRINTF_FORMAT_CHECK_ARGS}
+    DEPENDS "${CMAKE_SOURCE_DIR}/cmake/check_printf_formats.py"
+    COMMENT "Validating minimal printf formats"
+    VERBATIM
+)
+add_dependencies(${EXE_NAME} check_printf_formats)
+
+target_compile_definitions(${EXE_NAME} PRIVATE $<$<CONFIG:Debug>:DEBUG>)
+target_link_libraries(${EXE_NAME} ${TOOLCHAIN_LINK_LIBRARIES})
+target_link_options(${EXE_NAME} PRIVATE -nostartfiles)
+
+if(ENABLE_LTO)
+    # LTO runs at link time: the link step needs -flto too, or GCC falls back
+    # to an implicit, serial LTO driven by the link-line options only.
+    target_compile_options(${EXE_NAME} PRIVATE -flto=auto)
+    # One section per variable there would keep GCC from addressing neighbouring variables
+    # from a common base: the image would be 2.8 KB bigger.
+    target_link_options(${EXE_NAME} PRIVATE -flto=auto -fno-data-sections -fno-function-sections)
+endif()
+
+# Generate map file
+target_link_options(${EXE_NAME} PRIVATE "-Wl,-Map=${EXE_NAME}.map")
+
+# Add the map file to the list of files to be removed with 'clean' target
+set_target_properties(${EXE_NAME} PROPERTIES ADDITIONAL_CLEAN_FILES ${EXE_NAME}.map)
+
+# Force linker to ignore RWX segment warning even if cache exists
+target_link_options(${EXE_NAME} PRIVATE -Wl,--no-warn-rwx-segment)
+
+# -----------------------------------
+#  Post build processing
+#
+
+# Generate .bin file, checked before anybody flashes it: the bootloader reads a header in it
+add_custom_command(
+    TARGET ${EXE_NAME}
+    POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary ${EXE_NAME}.elf ${EXE_NAME}.bin.tmp
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/check_image.py" ${EXE_NAME}.bin.tmp
+    COMMAND ${CMAKE_COMMAND} -E rename ${EXE_NAME}.bin.tmp ${EXE_NAME}.bin
+    COMMENT "Generating .bin file"
+    VERBATIM
+)
+
+# The code that replaces the program must not depend on it
+if(ENABLE_FEAT_F4HWN_MULTIBOOT)
+    add_custom_command(
+        TARGET ${EXE_NAME}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+                "-DOBJDUMP=${CMAKE_OBJDUMP}"
+                "-DELF=$<TARGET_FILE:${EXE_NAME}>"
+                "-DOBJECT=$<FILTER:$<TARGET_OBJECTS:${EXE_NAME}>,INCLUDE,mb_flash>"
+                -P "${CMAKE_SOURCE_DIR}/cmake/check_mb_ramfunc.cmake"
+        COMMENT "Checking the multiboot copier"
+        VERBATIM
+    )
+endif()
+
+if(DEV)
+    add_custom_command(
+        TARGET ${EXE_NAME}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_BINARY_DIR}/${EXE_NAME}.bin"
+                "${CMAKE_SOURCE_DIR}/archive/f4hwn.cechwn.development.bin"
+        COMMENT "Preparing archive/f4hwn.cechwn.development.bin"
+    )
+endif()
+
+# Generate .hex file
+add_custom_command(
+    TARGET ${EXE_NAME}
+    POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O ihex ${EXE_NAME}.elf ${EXE_NAME}.hex
+    COMMENT "Generating .hex file"
+)

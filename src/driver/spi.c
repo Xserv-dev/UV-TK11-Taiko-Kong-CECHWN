@@ -14,8 +14,8 @@
 #define PIN_BK4819_CS0 GPIOA10
 #define PIN_BK4819_CS1 GPIOA11
 
-/* AP8048 GPIO: 0x40002000 + reg*4.  Бит-бенд алиас — один atomic store
- * вместо GpioSetRegBits/ClrRegBits (те перебирают все 32 бита маски). */
+/* AP8048 GPIO: 0x40002000 + reg*4.  Bit-band — single atomic store
+ * instead GpioSetRegBits/ClrRegBits (They go through everything. 32 batter). */
 #define GPIO_B_OUT_ADDR 0x4000202Cu
 #define GPIO_A_OUT_ADDR 0x40002004u
 #define GPIO_B_IN_ADDR 0x40002028u
@@ -65,7 +65,7 @@ static void bk4819_spi_init(void) {
   bk_sda(true);
   bk_clk(false);
 
-  /* A10, A11 — CS outputs, оба деассертированы (high) */
+  /* A10, A11 — CS outputs, deassert (high) */
   GpioClrRegBits(GPIO_A_IE, PIN_BK4819_CS0 | PIN_BK4819_CS1);
   GpioSetRegBits(GPIO_A_OE, PIN_BK4819_CS0 | PIN_BK4819_CS1);
   bk_cs0(true);
@@ -85,9 +85,9 @@ static void spi_write_byte(uint8_t data) {
 }
 
 static void spi_write_word(uint16_t data) {
-  /* ВАЖНО: отдельная 16-битная версия компилировалась в SDA=0 (data
-     выбрасывался: не было ветвления по биту 15). Пишем слово двумя байтами
-     через проверенный spi_write_byte. */
+  /* Important.: separate 16-The bit version was compiled into SDA=0 (data
+     thrown away: There was no bat branching. 15). Write the word in two bytes.
+     tested spi_write_byte. */
   spi_write_byte((uint8_t)(data >> 8));
   spi_write_byte((uint8_t)data);
 }
@@ -99,13 +99,13 @@ static uint16_t spi_read_word(void) {
   GpioSetRegBits(GPIO_B_IE, PIN_BK4819_SDA);
   bk_clk(false);
   _delay();
-  _delay(); /* пауза после falling команды: tCDV + запас на bus turnaround */
+  _delay(); /* pause falling team: tCDV + stock bus turnaround */
 
   for (uint8_t i = 0; i < 16; i++) {
     bk_clk(true);
     _delay_bit();
     value <<= 1;
-    value |= bk_sda_rd(); /* сэмпл после подъёма CLK (как k1-fw/BK4829) */
+    value |= bk_sda_rd(); /* sample CLK (how k1-fw/BK4829) */
     bk_clk(false);
     _delay_bit();
   }
@@ -118,7 +118,7 @@ static uint16_t spi_read_word(void) {
 }
 
 /* ============================================================
- * Публичный API — общий SPI (LCD через SPIM1)
+ * Public API — general SPI (LCD through SPIM1)
  * ============================================================ */
 
 void SPI_Init(void) {
@@ -128,19 +128,19 @@ void SPI_Init(void) {
   /* MOSI=A21, CLK=A20, MISO=A19 */
   GpioSpimIoConfig(1);
 
-  /* Дисплей рисуется прямо над RF-трактом: 24 мА фронты на 6 МГц давали
-   * ВЧ-помеху, которую BK4819 видел как шум/glitch. Слабый драйвер (8 мА)
-   * и более низкая частота SPIM сглаживают фронты и снижают помеху. */
+  /* The display is drawn directly above RF-tract: 24 mA front 6 MHz gave
+   * RF-obstruction, which BK4819 saw the noise/glitch. Weak driver. (8 mA)
+   * lower-frequency SPIM smooth out fronts and reduce interference. */
   GpioClrRegBits(GPIO_A_OUTDS, GPIOA20 | GPIOA21);
 
-  /* LCD CS как GPIO output */
+  /* LCD CS how GPIO output */
   GpioClrRegBits(GPIO_B_IE, PIN_LCD_CS);
   GpioSetRegBits(GPIO_B_OE, PIN_LCD_CS);
   lcd_cs_hi();
 
   bk4819_spi_init();
 
-  /* Mode 3 (CPOL=1, CPHA=1), 1.5 MHz — медленнее фронты, меньше помех */
+  /* Mode 3 (CPOL=1, CPHA=1), 1.5 MHz — slower, lesser */
   SpiMasterInit(3, SPIM_CLK_DIV_1M5);
 }
 

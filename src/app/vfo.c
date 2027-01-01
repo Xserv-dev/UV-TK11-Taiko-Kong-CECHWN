@@ -3,7 +3,6 @@
 #include "../driver/st7565.h"
 #include "../driver/systick.h"
 #include "../driver/battery.h"
-#include "../helper/menu.h"
 #include "../helper/measurements.h"
 #include "../misc.h"
 #include "../ui/graphics.h"
@@ -18,9 +17,9 @@
 #include "torch.h"
 #include "vfomenu.h"
 
-/* Ввод частоты в стиле rt860-fw (NumVal из rt880): цифры — мегагерцы,
- * точка ставится автоматически при переполнении целой части либо вручную
- * клавишей `*`. */
+/* Frequency input in style rt860-fw (NumVal from rt880): figure — megahertz,
+ * the point is placed automatically when the whole part is overflowed or manually
+ * keyboard `*`. */
 #define EDIT_MAX_INT 1300u
 #define EDIT_MAX_FRAC 5u
 #define MSG_MS 1500u
@@ -28,12 +27,12 @@
 static const uint32_t POW10[] = {1, 10, 100, 1000, 10000, 100000};
 
 static bool s_edit;
+static uint8_t s_ptt_pressed_mask;
 static bool s_side2_pending;
 static bool s_band_hold;
-static bool s_function_armed;
-/* Долгое MENU открывает настройки; отпускание уже не должно ничего делать. */
+static bool s_function_mode;
+/* Long time. MENU opens; Letting go doesn’t have to do anything anymore.. */
 static bool s_menu_swallow;
-static uint8_t s_ptt_pressed_mask;
 static char s_buf[12];
 static uint8_t s_len;
 static uint8_t s_frac;
@@ -212,8 +211,8 @@ static void handle_edit_key(KEY_Code_t key, KEY_State_t event) {
 }
 
 void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
-  /* Меню модальны: пока открыто — весь ввод идёт в них. Отпускание MENU,
-   * которым открыли настройки (долгое нажатие), глотаем. */
+  /* Modal menu: openly — All the input goes to them.. Release MENU,
+   * opened up (long-press), swallow. */
   if (event == KEY_EVENT_RELEASE && key == KEY_MENU && s_menu_swallow) {
     s_menu_swallow = false;
     return;
@@ -232,6 +231,9 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     if (event == KEY_EVENT_PRESS) {
       s_ptt_pressed_mask |= key_mask;
       if (!RADIO_TxActive()) {
+        if (RADIO_TxFrequencyAllowed(gVfo[gActiveVfo].f10) &&
+            gVfo[gActiveVfo].mod == RADIO_MOD_FM && PANORAMA_Active())
+          PANORAMA_Stop();
         if (RADIO_TxStart())
           set_msg("TX");
         else {
@@ -251,37 +253,11 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
       }
       return;
     }
-    if (RADIO_TxActive())
-      return;
   }
-
   if (RADIO_TxActive())
     return;
 
-  if (!s_edit && !PANORAMA_Active() && event == KEY_EVENT_PRESS &&
-      key == KEY_HASH) {
-    s_function_armed = !s_function_armed;
-    return;
-  }
-  if (!s_edit && s_function_armed) {
-    if (key == KEY_STAR) {
-      if (event == KEY_EVENT_RELEASE) {
-        s_function_armed = false;
-        SETTINGS_OpenAppMenu();
-        UI_RequestRedraw();
-      }
-      return;
-    }
-    if (key == KEY_HASH)
-      return;
-    if (event == KEY_EVENT_PRESS || event == KEY_EVENT_HOLD ||
-        event == KEY_EVENT_REPEAT) {
-      s_function_armed = false;
-      UI_RequestRedraw();
-    }
-  }
-
-  /* Панорама: EXIT (вне ввода частоты) или долгая BAND — выход. */
+  /* Panorama: EXIT (extrafrequency) long BAND — exit. */
   if (!s_edit && PANORAMA_Active() && event == KEY_EVENT_RELEASE &&
       key == KEY_EXIT) {
     PANORAMA_Stop();
@@ -298,7 +274,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Долгая 4 — частотомер FC на двух приёмниках. */
+  /* Long. 4 — frequency FC double-receiver. */
   if (event == KEY_EVENT_HOLD && key == KEY_4) {
     if (s_edit)
       edit_abort();
@@ -307,7 +283,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Долгая 5 — мультидиапазонный сканер по выбранным диапазонам. */
+  /* Long. 5 — multi-band scanner for selected ranges. */
   if (event == KEY_EVENT_HOLD && key == KEY_5) {
     if (s_edit)
       edit_abort();
@@ -316,7 +292,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Долгая 0 — сканер КВ-вещания (120м..16м) через апконвертер. */
+  /* Long. 0 — scanner HF-broadcasting (120n..16n) upconverter. */
   if (event == KEY_EVENT_HOLD && key == KEY_0) {
     if (s_edit)
       edit_abort();
@@ -326,7 +302,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Долгая SIDE2 — фонарь; короткое нажатие (по отпусканию) — шумодав RX1. */
+  /* Long. SIDE2 — flashlight; short-press (leave) — noisemaker RX1. */
   if (event == KEY_EVENT_HOLD && key == KEY_SIDE2) {
     s_side2_pending = false;
     set_msg(TORCH_Toggle() ? "TORCH ON" : "TORCH OFF");
@@ -338,7 +314,26 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Долгая * — анализатор спектра (короткая открывает loot). */
+  if (event == KEY_EVENT_RELEASE && key == KEY_HASH) {
+    s_function_mode = !s_function_mode;
+    UI_RequestRedraw();
+    return;
+  }
+  if (s_function_mode) {
+    if (key == KEY_5) {
+      if (event == KEY_EVENT_RELEASE) {
+        s_function_mode = false;
+        PANORAMA_Stop();
+        if (!ANALYSER_Start())
+          set_msg("HF NO SPEC");
+      }
+      return;
+    }
+    if (event == KEY_EVENT_PRESS)
+      s_function_mode = false;
+  }
+
+  /* Long. * — spectrograph (short-open loot). */
   if (event == KEY_EVENT_HOLD && key == KEY_STAR) {
     PANORAMA_Stop();
     if (!ANALYSER_Start())
@@ -346,7 +341,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     return;
   }
 
-  /* Цифра сразу открывает ввод (как в rt860). */
+  /* The number immediately opens the input. (like rt860). */
   if (event == KEY_EVENT_PRESS && key >= KEY_0 && key <= KEY_9) {
     edit_start();
     edit_add((uint8_t)(key - KEY_0));
@@ -357,8 +352,8 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     RADIO_ToggleSquelch(0);
     return;
   }
-  /* SIDE2: короткое — шумодав RX1, долгое — подсветка (см. выше), поэтому
-     шумодав переключаем только на отпускании, если долгого нажатия не было. */
+  /* SIDE2: short — noisemaker RX1, lengthy — lighting (centimeter. higher), therefore
+     We switch the noise only on the release., if there was no long press. */
   if (event == KEY_EVENT_PRESS && key == KEY_SIDE2) {
     s_side2_pending = true;
     return;
@@ -373,8 +368,8 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
 
   if (event == KEY_EVENT_PRESS || event == KEY_EVENT_HOLD ||
       event == KEY_EVENT_REPEAT) {
-    /* Долгое MENU — главное меню (Settings), как долгое MENU в k1-fw.
-     * Короткое MENU (ниже, по отпусканию) — меню радио активного VFO. */
+    /* Long time. MENU — menu (Settings), long MENU into k1-fw.
+     * Short. MENU (below, leave) — radio VFO. */
     if (event == KEY_EVENT_HOLD && key == KEY_MENU) {
       VFOMENU_Close();
       PANORAMA_Stop();
@@ -398,7 +393,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
         RADIO_NextStep(-1);
       }
     } else if (event == KEY_EVENT_HOLD && key == KEY_AB)
-      RADIO_NextBandwidth(); /* длинное A/B — полоса ПЧ */
+      RADIO_NextBandwidth(); /* long A/B — strip IF */
     else if (event == KEY_EVENT_HOLD && key == KEY_VM) {
       RADIO_ToggleRssiUpdates();
       set_msg(RADIO_RssiUpdatesEnabled() ? "RSSI ON" : "RSSI OFF");
@@ -416,11 +411,11 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
       break;
     }
     if (PANORAMA_Active()) {
-      PANORAMA_ToggleArrow(); /* короткое BAND в панораме — стрелка/спектр */
+      PANORAMA_ToggleArrow(); /* short BAND panorama — shooter/spectrum */
       break;
     }
     PANORAMA_Stop();
-    SCAN_OpenSelector(); /* короткое BAND — список диапазонов */
+    SCAN_OpenSelector(); /* short BAND — range-list */
     break;
   case KEY_MENU:
     SETTINGS_Close();
@@ -431,7 +426,7 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
     break;
   case KEY_AB:
     PANORAMA_Stop();
-    RADIO_NextReceiver(); /* короткое A/B — приёмник/VFO */
+    RADIO_NextReceiver(); /* short A/B — receiver/VFO */
     break;
   case KEY_VM:
     RADIO_NextStepSize();
@@ -445,32 +440,42 @@ void VFO_HandleKey(KEY_Code_t key, KEY_State_t event) {
   }
 }
 
-/* Полоса RSSI (вид k1-fw UI_RSSIBar: заполнение по уровню, деления через
- * 10 дБ с крупными через 50, dBm справа). Компактная — 6 px, чтобы два бара
- * влезли под два блока VFO. */
+/* The stripe RSSI (species k1-fw UI_RSSIBar: leveling, division
+ * 10 dB major 50, dBm right). Compact — 6 px, two bars
+ * double-block VFO. */
 static void draw_rssi_bar(uint8_t vfo, uint8_t y) {
   uint16_t rssi = RADIO_RssiRawAt(vfo);
   if (rssi == 0)
     return;
 
-  uint8_t level = (uint8_t)ConvertDomain(rssi, RSSI_MIN, RSSI_MAX, 0, 6);
-  for (uint8_t i = 0; i <= level; i++)
-    FillRect(2 + i * 3, y, 2, 6, C_FILL);
+  const uint8_t H = 6;
+  const uint8_t BAR_WIDTH = LCD_WIDTH - 22;
+  const uint8_t BAR_BASE = y + H - 1;
+
+  FillRect(0, y, LCD_WIDTH, H, C_CLEAR);
+
+  uint8_t rssi_w =
+      (uint8_t)ConvertDomain(rssi, RSSI_MIN, RSSI_MAX, 0, BAR_WIDTH);
+
+  FillRect(0, y + 1, rssi_w, 3, C_FILL);
+  DrawHLine(0, y + 4, BAR_WIDTH, C_FILL);
+
+  const int16_t dbm_min = Rssi2DBm(RSSI_MIN);
+  const int16_t dbm_max = Rssi2DBm(RSSI_MAX);
+  for (int16_t r = dbm_min; r < dbm_max; r++) {
+    if (r % 10 == 0) {
+      FillRect((uint8_t)ConvertDomain(r, dbm_min, dbm_max, 0, BAR_WIDTH),
+               (uint8_t)(y + 4 - (r % 50 == 0 ? 2 : 1)), 1,
+               r % 50 == 0 ? 2 : 1, C_INVERT);
+    }
+  }
+
+  PrintSmallEx(LCD_WIDTH - 1, BAR_BASE, POS_R, C_FILL, "%d",
+               RADIO_RssiDbmAt(vfo));
 }
 
-static const char *vfo_band_indicator(const Vfo *v) {
-  static const char *const labels[RF_COUNT] = {
-      "F1", "F2", "F3", "F4", "F5", "F6", "F7",
-  };
-  if (v->filter >= RF_COUNT)
-    return "?";
-  if (v->filter == RF_800 && v->f10 >= 1000u * MHZ)
-    return "F7+";
-  return labels[v->filter];
-}
-
-/* CECHWN's two-row VFO layout uses a left receiver marker, large frequency,
- * and a compact modulation/step/bandwidth line. */
+/* Draw one VFO row: active VFO label, large frequency, modulation, tuning
+ * step, bandwidth, squelch level, and an RSSI bar when squelch is open. */
 static void draw_vfo_block(uint8_t i, uint8_t top) {
   Vfo *v = &gVfo[i];
   bool act = (i == gActiveVfo);
@@ -480,47 +485,45 @@ static void draw_vfo_block(uint8_t i, uint8_t top) {
   uint16_t fp2 = f / 100 % 1000;
   uint8_t fp3 = f % 100;
 
-  FillRect(1, (int16_t)(top + 7), 24, 7, C_FILL);
-  PrintSmallEx(2, (uint8_t)(top + 13), POS_L, C_CLEAR, "%s",
-               vfo_band_indicator(v));
+  uint8_t freq_y = (uint8_t)(top + 14);
 
-  if (act) {
-    static const uint8_t triangle_width[7] = {1, 2, 3, 4, 3, 2, 1};
-    for (uint8_t row = 0; row < ARRAY_SIZE(triangle_width); row++)
-      FillRect(2, (int16_t)(top + row), triangle_width[row], 1, C_FILL);
-  }
+  /* Keep the small hundredths digits clear of the large frequency. */
+  uint16_t w_tens = TextWidthMedium("%02u", fp3);
+  uint8_t freq_x = (uint8_t)(LCD_WIDTH - 2u - w_tens);
+
+  if (act)
+    FillRect(0, top, 27, 9, C_FILL);
+  PrintMediumEx(1, (uint8_t)(top + 7), POS_L, act ? C_INVERT : C_FILL,
+                "VFO %c", i ? 'B' : 'A');
 
   if (s_edit && act) {
-    PrintBiggestDigitsEx(LCD_WIDTH - 1, (uint8_t)(top + 14), POS_R, C_FILL,
-                         "%s", s_len ? s_buf : "0");
+    PrintBiggestDigitsEx(freq_x, freq_y, POS_R, C_FILL, "%s",
+                         s_len ? s_buf : "0");
   } else {
-    PrintBiggestDigitsEx(LCD_WIDTH - 9, (uint8_t)(top + 14), POS_R, C_FILL,
-                         "%3u.%03u", fp1, fp2);
-    PrintSmallEx(LCD_WIDTH - 1, (uint8_t)(top + 15), POS_R, C_FILL, "%02u",
-                 (unsigned)fp3);
+    PrintBiggestDigitsEx(freq_x, freq_y, POS_R, C_FILL, "%4u.%03u", fp1, fp2);
+    PrintMediumEx(LCD_WIDTH - 1, freq_y, POS_R, C_FILL, "%02u", fp3);
   }
 
-  PrintSmallEx(2, (uint8_t)(top + 22), POS_L, C_FILL, "%s",
+  PrintSmallEx(0, (uint8_t)(top + 21), POS_L, C_FILL, "%s",
                RADIO_ModName(v->mod));
-  PrintSmallEx(50, (uint8_t)(top + 22), POS_L, C_FILL, "%s",
-               RADIO_BandwidthName(v->bw));
-  PrintSmallEx(LCD_WIDTH - 1, (uint8_t)(top + 22), POS_R, C_FILL, "%s",
-               "SQL%u", (unsigned)v->sql_value);
+  PrintSmallEx(LCD_WIDTH - 1, (uint8_t)(top + 21), POS_R, C_FILL,
+               "%s %s SQL%u", RADIO_StepName(v->step),
+               RADIO_BandwidthName(v->bw), v->sql_value);
 
   if (RADIO_SquelchOpen(i) &&
       (act || (RADIO_MultiwatchOn() && !RADIO_HfActive())))
-    draw_rssi_bar(i, (uint8_t)(top + 14));
+    draw_rssi_bar(i, (uint8_t)(top + 16));
 }
 
-/* The CECHWN layout reserves the top LCD page for status, then two 24 px rows. */
-#define VFO_A_TOP 8u
-#define VFO_B_TOP 40u
+/* Top of the blocks: A at 7..28, B at 39..60. */
+#define VFO_A_TOP 7u
+#define VFO_B_TOP 39u
 
-/* Панорама: 64 точки неактивного тракта вокруг частоты активного VFO.
- * Активный VFO продолжает принимать, его частота — центр обзора (стрелка). */
+/* Panorama: 64 point of inactive tract around active frequency VFO.
+ * Active. VFO continues, frequency — centre (shooter). */
 #define PAN_GRAPH_TOP 34
 #define PAN_GRAPH_BASE 57
-/* Минимальная шкала 20 дБ; 2 единицы raw RSSI = 1 дБ. */
+/* Minimum scale 20 dB; 2 unit raw RSSI = 1 dB. */
 #define PAN_GRAPH_MIN_SPAN 40u
 
 static void draw_panorama(void) {
@@ -555,8 +558,8 @@ static void draw_panorama(void) {
            C_FILL);
 
   const uint8_t inner_h = (uint8_t)(PAN_GRAPH_BASE - PAN_GRAPH_TOP - 1);
-  /* Нижняя граница — шумовая полка (минимум за проход), верхняя — пик, но
-   * не уже 20 дБ. Нули — ещё не измеренные/вне диапазона точки. */
+  /* Lower border — noise-shelf (passage), upper — peak, but
+   * not 20 dB. zeroes — not yet measured/pointless. */
   uint16_t lo = 0xFFFFu;
   uint16_t hi = 0;
   for (uint8_t i = 0; i < PANORAMA_POINTS; i++) {
@@ -583,7 +586,7 @@ static void draw_panorama(void) {
                C_FILL);
   }
 
-  /* Стрелка: центр окна (ведомый спектр) или выбранная точка (режим стрелки). */
+  /* Shooter: window (race-spectrum) point (shooter). */
   int16_t ax = (int16_t)((uint16_t)PANORAMA_Cursor() * 2u);
   FillRect((int16_t)(ax - 3), PAN_GRAPH_TOP - 5, 7, 1, C_FILL);
   FillRect((int16_t)(ax - 2), PAN_GRAPH_TOP - 4, 5, 1, C_FILL);
@@ -601,34 +604,14 @@ static void draw_panorama(void) {
   }
 }
 
-/* Battery text is optional; the status bar keeps the rest of the layout. */
-static void draw_cechwn_status(bool menu) {
-  FillRect(0, 0, LCD_WIDTH, MENU_Y, C_FILL);
-  PrintTinyEx(2, 1, POS_L, C_CLEAR, "%s",
-              menu ? "MENU" : (RADIO_TxActive() ? "TX" : "VFO"));
-  PrintTinyEx(22, 1, POS_L, C_CLEAR, "%c", gActiveVfo ? 'B' : 'A');
-  if (s_function_armed)
-    PrintTinyEx(40, 1, POS_L, C_CLEAR, "F");
-  PrintTinyEx(50, 1, POS_L, C_CLEAR, "CECHWN");
-  SettingsBatteryTextMode battery_text = SETTINGS_BatteryTextModeGet();
-  if (battery_text == SETTINGS_BATTXT_PERCENT)
-    PrintTinyEx(127, 1, POS_R, C_CLEAR, "%02u%%",
-                (unsigned)gBatteryPercent);
-  else if (battery_text == SETTINGS_BATTXT_VOLTAGE)
-    PrintTinyEx(127, 1, POS_R, C_CLEAR, "%u.%02uV",
-                (unsigned)(gBatteryVoltage / 100u),
-                (unsigned)(gBatteryVoltage % 100u));
+static void draw_status_battery_percent(void) {
+  PrintSmallEx(LCD_WIDTH - 1, 4, POS_R, C_FILL, "%u%%", gBatteryPercent);
 }
 
 void VFO_Render(void) {
-  if (SETTINGS_Active() || VFOMENU_Active()) {
-    UI_ClearStatus();
-    UI_ClearScreen();
-    draw_cechwn_status(true);
-    if (SETTINGS_Active())
-      SETTINGS_Render();
-    else
-      VFOMENU_Render();
+  /* The main menu covers the entire screen. */
+  if (SETTINGS_Active()) {
+    SETTINGS_Render();
     ST7565_Blit();
     return;
   }
@@ -644,11 +627,23 @@ void VFO_Render(void) {
   UI_ClearStatus();
   UI_ClearScreen();
 
-  draw_cechwn_status(false);
+  /* Status bar and two stacked VFO rows. */
+  DrawHLine(0, 6, LCD_WIDTH, C_FILL);
+  draw_status_battery_percent();
+  if (s_function_mode)
+    PrintSmallEx(0, 4, POS_L, C_FILL, "F");
+  if (RADIO_TxActive())
+    PrintSmallEx(1, 4, POS_L, C_FILL, "TX");
   draw_vfo_block(0, VFO_A_TOP);
-  for (uint8_t x = 0; x < LCD_WIDTH; x += 3u)
-    PutPixel(x, 35, C_FILL);
+  const uint8_t divider_y = (uint8_t)(LCD_HEIGHT / 2u + 3u);
+  DrawHLine(0, divider_y, LCD_WIDTH, C_CLEAR);
+  for (uint8_t x = 0; x < LCD_WIDTH; x += 4u)
+    PutPixel(x, divider_y, C_FILL);
   draw_vfo_block(1, VFO_B_TOP);
+
+  /* The radio menu is drawn over the left side of the screen. VFO. */
+  if (VFOMENU_Active())
+    VFOMENU_Render();
 
   ST7565_Blit();
 }

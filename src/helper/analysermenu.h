@@ -7,11 +7,11 @@
 void ANALYSERMENU_Draw(void);
 bool ANALYSERMENU_Key(KEY_Code_t key, KEY_State_t state);
 
-/* Открыть/закрыть меню. Возвращает true, если меню теперь открыто. */
+/* Open./lock up. Returns. true, If the menu is now open. */
 bool ANALYSERMENU_Toggle(void);
 bool ANALYSERMENU_IsActive(void);
 
-/* На каком чипе читать/писать регистры (свипующий приёмник анализатора). */
+/* Which chip to read on/register (sensor). */
 void ANALYSERMENU_SetReceiver(uint8_t rx);
 
 int16_t ANALYSERMENU_GetDbmMin(void);

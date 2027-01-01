@@ -18,12 +18,12 @@ static uint8_t filledPoints;
 static SpectrumRange *range;
 static uint32_t stepF10;
 
-/* fallback-границы в сырых единицах RSSI (≈ -120..-60 dBm) */
+/* fallback-raw-unit RSSI (≈ -120..-60 dBm) */
 #define SP_RSSI_MIN 30
 #define SP_RSSI_MAX 200
-#define SP_RENDER_STEP 1 /* 1 px на точку: 128 точек на 128 px */
+#define SP_RENDER_STEP 1 /* 1 px point-on: 128 point 128 px */
 
-/* RSSI → высота бара в пикселях [0..SPECTRUM_H], прямой линейный маппинг. */
+/* RSSI → pixel [0..SPECTRUM_H], linear mapping. */
 static uint8_t rssi2Y(uint16_t rssi, VMinMax v) {
   if (rssi <= v.vMin)
     return 0;
@@ -62,16 +62,16 @@ static uint16_t spPeakRssiDisp = 0;
 
 static VMinMax autoLevel = {SP_RSSI_MIN, SP_RSSI_MAX};
 
-/* Минимальный span в "сырых" единицах текущего канала графика. По умолчанию
- * откалиброван под RSSI (40 ≈ 20 дБ) — для остальных параметров (noise,
- * AGC RSSI, AFC и т.п.) вызывающая сторона выставляет своё значение. */
+/* Minimum span into "raw" units of the current graph channel. By default.
+ * calibrated RSSI (40 ≈ 20 dB) — other parameters (noise,
+ * AGC RSSI, AFC etc..p..) caller. */
 static uint16_t autoLevelMinSpan = 40;
 
 void SP_SetAutoLevelMinSpan(uint16_t span) {
   autoLevelMinSpan = span ? span : 1;
 }
 
-/* Пересчитывается в конце каждого свипа (вызов SP_Begin). */
+/* Recalculated at the end of each swipe (challenge SP_Begin). */
 static void computeAutoLevel(void) {
   if (filledPoints < 2)
     return;
@@ -287,7 +287,7 @@ static uint8_t curX = MAX_POINTS / 2;
 static uint8_t curSbWidth = 16;
 
 void CUR_Render(void) {
-  /* Курсор: стрелка вверх под шкалой, без вертикали через спектр. */
+  /* cursor: pointer, vertically. */
   FillRect(curX, S_BOTTOM + 1, 1, 1, C_FILL);
   FillRect(curX - 1, S_BOTTOM + 2, 3, 1, C_FILL);
   FillRect(curX - 2, S_BOTTOM + 3, 5, 1, C_FILL);

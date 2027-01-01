@@ -1,7 +1,7 @@
 #include "misc.h"
-#include "uart.h"
 #include "driver/bk4819.h"
 #include "external/printf/printf.h"
+#include "uart.h"
 
 char IsPrintable(char ch) { return (ch < 32 || 126 < ch) ? ' ' : ch; }
 

@@ -7,34 +7,34 @@
 #include "timer.h"
 #include "type.h"
 
-/* A12 = LCD_LED (net SWDIO/LED… нет: LCD_LED). Бит-бенд алиас — один atomic
- * store в ISR без перебора маски, как в spi.c. */
+/* A12 = LCD_LED (net SWDIO/LED… no: LCD_LED). Bit-band — single atomic
+ * store into ISR faceless, like spi.c. */
 #define GPIO_A_OUT_ADDR 0x40002004u
 #define BL_BB(addr, bit)                                                       \
   (*(volatile uint32_t *)(0x42000000u + (((addr) - 0x40000000u) << 5) +        \
                           ((bit) << 2)))
 #define BL_A12_BB BL_BB(GPIO_A_OUT_ADDR, 12)
 
-/* 4 фазы по 11 мкс: период 44 мкс → несущая ~22.7 кГц (выше звука). */
+/* 4 phase 11 us: period 44 us → carrier ~22.7 kHz (pitch-high). */
 #define BL_PHASES 4u
 #define BL_STEP_US 11u
 
-/* BL time как в k1-fw: индекс 0..6 → секунды (0 = выключено, 255 = всегда). */
+/* BL time like k1-fw: index 0..6 → seconds (0 = switched off, 255 = always). */
 static const uint16_t BL_TIME_SECS[7] = {0, 5, 10, 20, 60, 120, 255};
 static const char *const BL_TIME_NAMES[7] = {"Off", "5s", "10s", "20s",
                                              "60s", "120s", "Max"};
 static const char *const BL_SQL_NAMES[3] = {"Off", "On", "Open"};
 
 static volatile uint8_t s_phase;
-static volatile uint8_t s_duty = 0xFFu; /* 0xFF — ещё ни разу не применено */
+static volatile uint8_t s_duty = 0xFFu; /* 0xFF — It's never been used. */
 static uint8_t s_max = 4u;
 static uint8_t s_min = 1u;
 static uint8_t s_time = 3u; /* 20 s */
 static uint8_t s_sql = 1u;  /* On */
 
 static bool s_on;
-static uint16_t s_countdown;  /* тики по 500 мс реального времени */
-static uint32_t s_poll_ticks; /* systick-тиков на 500 мс реального времени */
+static uint16_t s_countdown;  /* tick 500 ms real-time */
+static uint32_t s_poll_ticks; /* systick-tick 500 ms real-time */
 static uint32_t s_next_poll;
 static bool s_sql_prev;
 
@@ -66,12 +66,12 @@ static void bl_set_duty(uint8_t duty) {
   s_duty = duty;
   s_phase = 0;
   if (duty == 0u || duty >= BL_PHASES) {
-    /* Полностью off или on — ШИМ не нужен, таймер стоп (0% нагрузки). */
+    /* Completely. off or on — No need for SHIM, timer (0% load). */
     BL_A12_BB = (duty >= BL_PHASES) ? 1u : 0u;
     NVIC_DisableIRQ(TMR1_IRQn);
     Timer1Close();
   } else {
-    BL_A12_BB = 1u; /* фаза 0 — высокий уровень */
+    BL_A12_BB = 1u; /* phase 0 — high-level */
     Timer1IntClr();
     Timer1Set(BL_STEP_US);
     NVIC_EnableIRQ(TMR1_IRQn);
@@ -80,8 +80,8 @@ static void bl_set_duty(uint8_t duty) {
 }
 
 void BL_Init(void) {
-  /* A12 — GPIO-выход; пинмукс SPIM сбивает настройку при init LCD, поэтому
-   * звать после ST7565_Init (как раньше ST7565_Backlight). */
+  /* A12 — GPIO-exit; pinmukse SPIM knocks off init LCD, therefore
+   * call out ST7565_Init (earlier ST7565_Backlight). */
   GpioClrRegBits(GPIO_A_IE, GPIOA12);
   GpioSetRegBits(GPIO_A_OE, GPIOA12);
   GpioClrRegBits(GPIO_A_OUTDS, GPIOA12);
@@ -89,8 +89,8 @@ void BL_Init(void) {
   ClkModuleEn(TIMER1_CLK_EN);
   NVIC_SetPriority(TMR1_IRQn, IRQ_PRIO_LOWEST);
 
-  /* Ядро теперь 48 МГц (см. ClkModuleDivSet в main), SysTick = 1 мс
-   * реального времени. 500 мс = 500 тиков. */
+  /* The core now 48 MHz (centimeter. ClkModuleDivSet into main), SysTick = 1 ms
+   * real-time. 500 ms = 500 tick. */
   s_poll_ticks = 500u;
   s_next_poll = systick_ms() + s_poll_ticks;
 
@@ -147,7 +147,7 @@ void BL_SetMax(uint8_t level) {
   if (level > BL_MAX_LEVEL)
     level = BL_MAX_LEVEL;
   s_max = level;
-  if (s_on) /* сейчас яркий режим — применяем сразу */
+  if (s_on) /* glamorous — apply immediately */
     bl_set_duty(s_max);
 }
 
@@ -156,7 +156,7 @@ void BL_SetMin(uint8_t level) {
   if (level > BL_MAX_LEVEL)
     level = BL_MAX_LEVEL;
   s_min = level;
-  if (!s_on) /* сейчас притушено — применяем сразу */
+  if (!s_on) /* now muffled — apply immediately */
     bl_set_duty(s_min);
 }
 
@@ -165,8 +165,8 @@ void BL_SetTime(uint8_t idx) {
   if (idx > 6u)
     idx = 6u;
   s_time = idx;
-  /* Применяем сразу: иначе новый BL time действовал бы только со следующего
-   * «пробуждения» (нажатия/перезапуска). */
+  /* Apply immediately.: new BL time would have acted only on the following
+   * «awakening» (pressing/restart). */
   if (s_time == 0u)
     BL_TurnOff();
   else if (s_on)

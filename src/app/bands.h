@@ -6,12 +6,12 @@
 #define BAND_NAME_LEN 8
 #define BAND_LIST_MAX 36
 
-/* Редактируемый список диапазонов (пока в RAM). step — индекс в таблице
- * RADIO_StepF10/RADIO_StepName; scan — участие в мультидиапазонном скане. */
+/* Edited list of ranges (while RAM). step — index
+ * RADIO_StepF10/RADIO_StepName; scan — multi-band. */
 typedef struct {
   char name[BAND_NAME_LEN];
   uint32_t start; /* f10 */
-  uint32_t end;   /* f10, включительно */
+  uint32_t end;   /* f10, inclusively */
   uint8_t step;
   bool scan;
 } ScanBand;
