@@ -7,7 +7,7 @@ and put everything back as it was.
 """
 import re, subprocess, sys
 from pathlib import Path
-elf = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[3] / 'build/CECHWN/f4hwn.cechwn.elf')
+elf = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[3] / 'build/CECHWN/tk11-cechwn.elf')
 dis = subprocess.run(['arm-none-eabi-objdump','-d','-M','force-thumb',elf],capture_output=True,text=True).stdout
 sym, code, lit, name = {}, {}, {}, None
 for l in dis.splitlines():

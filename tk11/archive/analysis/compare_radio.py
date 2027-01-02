@@ -33,7 +33,7 @@ def main() -> int:
     if len(expected) != 0x200000:
         print("compare_radio: this file is not a full dump of 2 MB", file=sys.stderr)
         return 1
-    image = (ROOT / "build/CECHWN/f4hwn.cechwn.bin").read_bytes()
+    image = (ROOT / "build/CECHWN/tk11-cechwn.bin").read_bytes()
     last = -(-(PROGRAM + len(image)) // SECTOR) * SECTOR    # end of its last sector
     expected[PROGRAM:PROGRAM + len(image)] = image
 

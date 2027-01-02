@@ -111,6 +111,18 @@ void UI_DisplayStatus()
         GUI_DisplaySmallest(title, (uint8_t)((LCD_WIDTH - title_width) / 2u),
                             1, true, false);
 
+#ifdef ENABLE_FEAT_F4HWN_MENU_CAT
+        if (gScreenToDisplay == DISPLAY_MENU && gMenuLevel == MENU_LEVEL_CAT) {
+            sprintf(str, "%02u/%02u", (unsigned)gMenuCursor + 1u,
+                    (unsigned)gMenuListCount);
+            GUI_DisplaySmallest(str, 2, 1, true, false);
+        }
+#endif
+
+        if (gWasFKeyPressed) {
+            GUI_DisplaySmallest("F", 2, 1, true, false);
+        }
+
         if (gSetting_battery_text == 1) {
             const uint16_t voltage = MIN(gBatteryVoltageAverage, 999);
             sprintf(str, "%u.%02u", voltage / 100, voltage % 100);

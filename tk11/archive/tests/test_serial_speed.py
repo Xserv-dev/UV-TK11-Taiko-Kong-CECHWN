@@ -144,9 +144,9 @@ def main() -> int:
 
     port = FakePort(None)
     port.reset_input_buffer = lambda: None
-    port.waiting = b"\0\xffUV-K5 Firmware, CECHWN v1.2.0\r\n"
+    port.waiting = b"\0\xffUV-K5 Firmware, CECHWN v1.3.0\r\n"
     heard = serial_speed.listen(port, 1)
-    assert "CECHWN v1.2.0\nCECHWN sends" in serial_speed.explain(heard) and not port.commands
+    assert "CECHWN v1.3.0\nCECHWN sends" in serial_speed.explain(heard) and not port.commands
     assert "not the name" in serial_speed.explain(b"\x12\x34") and "no result" in serial_speed.explain(b"")
     assert serial_speed.listen(FakePort(None), 0.05) == b""
     print("ok: what the radio sends when it starts")

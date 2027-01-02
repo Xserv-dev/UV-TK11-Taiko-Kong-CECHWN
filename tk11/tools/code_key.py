@@ -7,9 +7,9 @@ Method and constants: Daniel-Mor, https://github.com/fagci/tk11-fw/issues/2, fou
 official firmware 5.00.19. They are known from 0x008000 to 0x05FFFF.
 
 flash.py encrypts by itself. To only write the encrypted image, for another flashing
-tool (build/CECHWN/f4hwn.cechwn.boot5.bin):
+tool (build/CECHWN/tk11-cechwn.boot5.bin):
 
-    python3 tk11/tools/code_key.py build/CECHWN/f4hwn.cechwn.bin
+    python3 tk11/tools/code_key.py build/CECHWN/tk11-cechwn.bin
 """
 
 import struct

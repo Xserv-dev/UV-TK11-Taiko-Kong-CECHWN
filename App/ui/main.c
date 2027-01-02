@@ -1383,14 +1383,25 @@ static void UI_DisplayCustomVfo(void)
         else
             sprintf(details, "%u.%02uK", step / 100u, step % 100u);
 
+        uint8_t currentPower = vfo->OUTPUT_POWER % 8u;
+        if (currentPower == OUTPUT_POWER_USER)
+            currentPower = gSetting_set_pwr;
+        else
+            currentPower--;
+
+        if (currentPower >= 7u)
+            currentPower = 0u;
+
+        const char pwr_long[][5] = {"LOW1", "LOW2", "LOW3", "LOW4", "LOW5", "MID", "HIGH"};
         const uint8_t modulation =
             vfo->Modulation < MODULATION_UKNOWN ? vfo->Modulation : MODULATION_FM;
-        sprintf(text, "%s %s SQL%u",
-                details,
-                vfo->CHANNEL_BANDWIDTH == BANDWIDTH_NARROW ? "N" : "W",
-                gEeprom.SQUELCH_LEVEL);
+        sprintf(text, "%s %s",
+                pwr_long[currentPower],
+                vfo->CHANNEL_BANDWIDTH == BANDWIDTH_NARROW ? "NARROW" : "WIDE");
         GUI_DisplaySmallest(gModulationStr[modulation], 1, details_y, false, true);
-        GUI_DisplaySmallest(text, 58, details_y, false, true);
+        GUI_DisplaySmallest(text, 24, details_y, false, true);
+        sprintf(text, "%s SQL%u", details, gEeprom.SQUELCH_LEVEL);
+        GUI_DisplaySmallest(text, 72, details_y, false, true);
     }
 
     for (uint8_t x = 0; x < LCD_WIDTH; x += 4u)
@@ -1823,8 +1834,9 @@ void UI_DisplayMain(void)
                                 strcpy(String, "AIR");
                             #endif
                         }
-                        else if (gRxVfo->Modulation == MODULATION_USB) {
-                            strcpy(String, "USB");
+                        else if (gRxVfo->Modulation == MODULATION_USB ||
+                                 gRxVfo->Modulation == MODULATION_LSB) {
+                            strcpy(String, gModulationStr[gRxVfo->Modulation]);
                         }
                         else {
                             #ifdef ENABLE_FEAT_F4HWN_AUDIO

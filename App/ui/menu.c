@@ -613,6 +613,8 @@ void UI_MENU_BuildCategoryScreen(void)
 }
 
 // Rendu de l'ecran des categories (niveau 1).
+static void UI_MENU_DrawDocumentCount(const char *number, uint8_t x, uint8_t y);
+
 static void UI_MENU_DrawCategories(void)
 {
     char str[16];
@@ -622,9 +624,8 @@ static void UI_MENU_DrawCategories(void)
 
     UI_DisplayClear();
 
-    UI_DrawLineBuffer(gFrameBuffer, sep, 0, sep, 55, 1);
-    for (uint8_t i = 0; i < sep; i += 2)
-        gFrameBuffer[5][i] = 0x40;
+    for (uint8_t y = 0; y <= 55u; y += 2u)
+        UI_DrawPixelBuffer(gFrameBuffer, sep, y, 1);
 
     const int count = gMenuListCount;
     const int cur   = gMenuCursor;
@@ -645,12 +646,10 @@ static void UI_MENU_DrawCategories(void)
         UI_PrintStringSmallNormal(str, 0, 0, 4);
     }
 
-    sprintf(str, "%02u/%02u", 1 + cur, count);
-    UI_PrintStringSmallNormal(str, 6, 0, 6);
-
     sprintf(str, "%02u", UI_MENU_CategoryItemCount(gCatOrder[cur]));
-    UI_PrintString(str, x1, x2, 1, 8);
-    UI_PrintStringSmallNormal("items", x1, x2, 5);
+    UI_MENU_DrawDocumentCount(str,
+                              (uint8_t)(x1 + ((x2 - x1 + 1u - 33u) / 2u)),
+                              14u);
 
     ST7565_BlitFullScreen();
 }
@@ -780,6 +779,64 @@ static void UI_MENU_DrawFixedCapsule(const char *text, uint8_t cap_left,
             gFrameBuffer[page + 1u][x] ^= (uint8_t)(body >> 8);
         gFrameBuffer[page + 1u][cap_right] ^= (uint8_t)(edge >> 8);
     }
+}
+
+static void UI_MENU_DrawDocumentLine(uint8_t x1, uint8_t y1,
+                                    uint8_t x2, uint8_t y2)
+{
+    int16_t x = x1;
+    int16_t y = y1;
+    const int16_t dx = (int16_t)abs((int)x2 - (int)x1);
+    const int16_t sx = x1 < x2 ? 1 : -1;
+    const int16_t dy = (int16_t)-abs((int)y2 - (int)y1);
+    const int16_t sy = y1 < y2 ? 1 : -1;
+    int16_t error = dx + dy;
+
+    for (;;) {
+        UI_DrawPixelBuffer(gFrameBuffer, (uint8_t)x, (uint8_t)y, true);
+        if (x == x2 && y == y2)
+            break;
+
+        const int16_t doubled_error = 2 * error;
+        if (doubled_error >= dy) {
+            error += dy;
+            x += sx;
+        }
+        if (doubled_error <= dx) {
+            error += dx;
+            y += sy;
+        }
+    }
+}
+
+static void UI_MENU_DrawDocumentCount(const char *number, uint8_t x, uint8_t y)
+{
+    const uint8_t front_right = (uint8_t)(x + 24u);
+    const uint8_t front_bottom = (uint8_t)(y + 32u);
+    const uint8_t fold_x = (uint8_t)(x + 16u);
+    const uint8_t fold_y = (uint8_t)(y + 15u);
+
+    for (uint8_t px = x; px <= x + 33u; px++)
+        for (uint8_t py = y; py <= y + 32u; py++)
+            UI_DrawPixelBuffer(gFrameBuffer, px, py, false);
+
+    // Front sheet.
+    UI_MENU_DrawDocumentLine(x + 3u, y + 7u, fold_x, y + 7u);
+    UI_MENU_DrawDocumentLine(fold_x, y + 7u, front_right, fold_y);
+    UI_MENU_DrawDocumentLine(fold_x, y + 7u, fold_x, fold_y);
+    UI_MENU_DrawDocumentLine(fold_x, fold_y, front_right, fold_y);
+    UI_MENU_DrawDocumentLine(front_right, fold_y, front_right, y + 28u);
+    UI_MENU_DrawDocumentLine(front_right, y + 29u, x + 23u, y + 31u);
+    UI_MENU_DrawDocumentLine(x + 23u, y + 31u, x + 21u, front_bottom);
+    UI_MENU_DrawDocumentLine(x + 21u, front_bottom, x + 3u, front_bottom);
+    UI_MENU_DrawDocumentLine(x + 3u, front_bottom, x + 1u, y + 31u);
+    UI_MENU_DrawDocumentLine(x + 1u, y + 31u, x, y + 29u);
+    UI_MENU_DrawDocumentLine(x, y + 29u, x, y + 10u);
+    UI_MENU_DrawDocumentLine(x, y + 10u, x + 1u, y + 8u);
+    UI_MENU_DrawDocumentLine(x + 1u, y + 8u, x + 3u, y + 7u);
+
+    GUI_DisplaySmallest(number, (uint8_t)(x + 9u), (uint8_t)(y + 17u),
+                        false, true);
 }
 
 static void UI_MENU_DrawScanMixSummary(const uint8_t area_x1,
@@ -921,7 +978,8 @@ void UI_DisplayMenu(void)
     UI_DisplayClear();
 
 #ifdef ENABLE_FEAT_F4HWN
-    UI_DrawLineBuffer(gFrameBuffer, 48, 0, 48, 55, 1); // Be ware, status zone = 8 lines, the rest = 56 ->total 64
+    for (uint8_t y = 0; y <= 55u; y += 2u)
+        UI_DrawPixelBuffer(gFrameBuffer, 48, y, 1); // dotted settings divider
     //UI_DrawLineDottedBuffer(gFrameBuffer, 0, 46, 50, 46, 1);
 
     for (uint8_t i = 0; i < 48; i += 2)
@@ -1796,9 +1854,10 @@ void UI_DisplayMenu(void)
                     FW_ASSETS_STRCPY(String, gSubMenu_SET_AUD_AM, gSubMenuSelection);
                     strcpy(top_right_badge, "AM");
                 }
-                else if (gTxVfo->Modulation == MODULATION_USB) {
-                    strcpy(String, "USB");
-                    strcpy(top_right_badge, "USB");
+                else if (gTxVfo->Modulation == MODULATION_USB ||
+                         gTxVfo->Modulation == MODULATION_LSB) {
+                    strcpy(String, gModulationStr[gTxVfo->Modulation]);
+                    strcpy(top_right_badge, gModulationStr[gTxVfo->Modulation]);
                 }
                 else {
                     FW_ASSETS_STRCPY(String, gSubMenu_SET_AUD_FM, gSubMenuSelection);

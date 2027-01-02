@@ -32,7 +32,10 @@ case "$TARGET" in
     fi
     ;;
   Custom|CECHWN)
-    IMAGE=$ROOT/build/$TARGET/f4hwn.$(printf '%s' "$TARGET" | tr '[:upper:]' '[:lower:]').bin
+    case "$TARGET" in
+      Custom) IMAGE=$ROOT/build/Custom/tk11-custom.bin ;;
+      CECHWN) IMAGE=$ROOT/build/CECHWN/tk11-cechwn.bin ;;
+    esac
     if [[ ! -f "$IMAGE" ]]; then
       echo "❌ Preset $TARGET is not compiled yet"
       echo "Compile it first: ./compile-firmware.sh $TARGET"

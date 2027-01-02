@@ -28,8 +28,10 @@ enum BK4819_AF_Type_t
     BK4819_AF_FM        =  1u,  // FM
     BK4819_AF_ALAM      =  2u,  //
     BK4819_AF_BEEP      =  3u,  //
-    BK4819_AF_BASEBAND1 =  4u,  // RAW
-    BK4819_AF_BASEBAND2 =  5u,  // USB
+    BK4819_AF_LSB       =  4u,  // LSB
+    BK4819_AF_BASEBAND1 =  BK4819_AF_LSB,
+    BK4819_AF_USB       =  5u,  // USB
+    BK4819_AF_BASEBAND2 =  BK4819_AF_USB,
     BK4819_AF_CTCO      =  6u,  // strange LF audio .. maybe the CTCSS LF line ?
     BK4819_AF_AM        =  7u,  // AM
     BK4819_AF_FSKO      =  8u,  // nothing

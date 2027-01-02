@@ -129,7 +129,7 @@ def new(**faults) -> Bootloader:
 
 
 ANY = random.randbytes(20 * 256 - 40)
-PLAIN = (ROOT / "build/CECHWN/f4hwn.cechwn.bin").read_bytes()
+PLAIN = (ROOT / "build/CECHWN/tk11-cechwn.bin").read_bytes()
 assert PLAIN.count(LAYOUT_MARK) == 1, "compile the firmware first: this build has another flash layout"
 NO_MARK, OTHER = PLAIN.replace(LAYOUT_MARK, bytes(len(LAYOUT_MARK))), PLAIN.replace(LAYOUT_MARK, LAYOUT_MARK[:-2] + b"1\0")
 LATER = PLAIN.replace(LAYOUT_MARK, LAYOUT_MARK[:-1] + b"0")        # layout 20: it starts with the same text

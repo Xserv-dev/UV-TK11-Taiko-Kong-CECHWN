@@ -66,6 +66,7 @@ typedef enum {
     MODULATION_RAW,
 #endif
 
+    MODULATION_LSB,
     MODULATION_UKNOWN
 } ModulationMode_t;
 

@@ -94,7 +94,7 @@ class Bench:
             with self.lock: self.data += data; self.lock.notify()
     def end(self):
         """Switched off: what is in the flash, then each slot is started from the radio's menu."""
-        after = self.cable.unplug(); image = (F / "build/CECHWN/f4hwn.cechwn.bin").read_bytes(); told = {"exit": self.cable.code, "restarts": self.cable.starts - 1, "changed": sorted(mb.changed(self.started, after))}
+        after = self.cable.unplug(); image = (F / "build/CECHWN/tk11-cechwn.bin").read_bytes(); told = {"exit": self.cable.code, "restarts": self.cable.starts - 1, "changed": sorted(mb.changed(self.started, after))}
         for n in (1, 2):
             h = after[mb.slot(n):mb.slot(n) + 64]
             told[f"slot {n}"] = {"header": h[:4].decode("latin1"), "image is the file": after[mb.slot(n) + S:mb.slot(n) + S + len(image)] == image, "rest blank": set(after[mb.slot(n) + S + len(image):mb.slot(n + 1)]) <= {255}}

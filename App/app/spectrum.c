@@ -1125,7 +1125,7 @@ static void ToggleModulation()
 {
     // Always leave listen mode before changing demod path.
     // This prevents carrying a stale "locked RX" state across modulation
-    // changes (notably USB -> FM).
+    // changes (notably USB/LSB -> FM).
     ToggleRX(false);
 
     if (settings.modulationType < MODULATION_UKNOWN - 1)
@@ -1139,7 +1139,7 @@ static void ToggleModulation()
     RADIO_SetModulation(settings.modulationType);
 
     // Re-arm runtime spectrum state for the new demodulation profile.
-    // USB and FM can have very different RSSI/noise floors, so keeping the
+    // SSB and FM can have very different RSSI/noise floors, so keeping the
     // previous history/levels can draw a persistent horizontal wall.
     if (!manualSetFlag)
         settings.rssiTriggerLevel = RSSI_MAX_VALUE;

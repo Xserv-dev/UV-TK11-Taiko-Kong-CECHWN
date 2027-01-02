@@ -2,7 +2,7 @@
 """Writes a program into a Quansheng TK11, through its bootloader.
 
     tk11/flash/flash-firmware.sh CECHWN          (starts this tool with the right file)
-    tk11/flash/.venv/bin/python tk11/flash/flash.py -f build/CECHWN/f4hwn.cechwn.bin
+    tk11/flash/.venv/bin/python tk11/flash/flash.py -f build/CECHWN/tk11-cechwn.bin
 
 It takes an image of this project, or an official .bin file of Quansheng, and reads the
 version of the bootloader: the 4.x and 5.x ones need an encrypted program (see
@@ -306,7 +306,7 @@ def flash(port_name: str, program: Program, wait: float, raw: bool) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Writes a program into a Quansheng TK11, through its bootloader.")
     parser.add_argument("-p", "--port", help="serial port of the cable (default: the only one there is)")
-    parser.add_argument("-f", "--firmware", type=Path, default=ROOT / "build/CECHWN/f4hwn.cechwn.bin",
+    parser.add_argument("-f", "--firmware", type=Path, default=ROOT / "build/CECHWN/tk11-cechwn.bin",
                         help="image to write (default: the CECHWN preset)")
     parser.add_argument("--wait", type=float, default=60, help="seconds to wait for the radio (default: 60)")
     parser.add_argument("--raw", action="store_true", help="send a file this tool does not know, as it is")

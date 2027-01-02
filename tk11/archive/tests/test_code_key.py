@@ -20,7 +20,7 @@ from check_image import check
 import flash
 
 OFFICIAL = ROOT / "tk11/archive/firmware/tk11_v5.00.19_eng.bin"
-CECHWN = ROOT / "build/CECHWN/f4hwn.cechwn.bin"
+CECHWN = ROOT / "build/CECHWN/tk11-cechwn.bin"
 
 
 def official():

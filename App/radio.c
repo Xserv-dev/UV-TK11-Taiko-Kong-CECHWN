@@ -58,6 +58,7 @@ const char gModulationStr[MODULATION_UKNOWN][4] = {
     [MODULATION_FM]="FM",
     [MODULATION_AM]="AM",
     [MODULATION_USB]="USB",
+    [MODULATION_LSB]="LSB",
 
 #ifdef ENABLE_BYP_RAW_DEMODULATORS
     [MODULATION_BYP]="BYP",
@@ -123,7 +124,7 @@ const char gModulationStr[MODULATION_UKNOWN][4] = {
         BK4819_WriteRegister(0x55, am_profiles[profile][3]);
     }
 
-    static void AUDIO_ApplyUSBProfile(void)
+    static void AUDIO_ApplySSBProfile(void)
     {
         BK4819_WriteRegister(0x54, 0x9009);
         BK4819_WriteRegister(0x55, 0x31A9);
@@ -1192,8 +1193,11 @@ void RADIO_SetModulation(ModulationMode_t modulation)
         case MODULATION_AM:
             mod = BK4819_AF_FM; // AM no longer needs special AF setting
             break;
+        case MODULATION_LSB:
+            mod = BK4819_AF_LSB;
+            break;
         case MODULATION_USB:
-            mod = BK4819_AF_BASEBAND2;
+            mod = BK4819_AF_USB;
             break;
 
     }
@@ -1229,6 +1233,7 @@ void RADIO_SetModulation(ModulationMode_t modulation)
             break;
         }
 
+        case MODULATION_LSB:
         case MODULATION_USB:
         case MODULATION_FM:
         default:
@@ -1240,8 +1245,8 @@ void RADIO_SetModulation(ModulationMode_t modulation)
             BK4819_WriteRegister(0x2f, 0x9890);
 
             #ifdef ENABLE_FEAT_F4HWN_AUDIO
-                if (modulation == MODULATION_USB)
-                    AUDIO_ApplyUSBProfile();
+                if (modulation == MODULATION_USB || modulation == MODULATION_LSB)
+                    AUDIO_ApplySSBProfile();
                 else
                     AUDIO_ApplyFMProfile(gSetting_set_audio_fm);
             #else
@@ -1262,7 +1267,9 @@ void RADIO_SetModulation(ModulationMode_t modulation)
     #endif
 
     BK4819_SetRegValue(afDacGainRegSpec, 0xF);
-    BK4819_WriteRegister(BK4819_REG_3D, modulation == MODULATION_USB ? 0 : 0x2AAB);
+    BK4819_WriteRegister(BK4819_REG_3D,
+                         modulation == MODULATION_USB || modulation == MODULATION_LSB
+                             ? 0u : 0x2AABu);
     BK4819_SetRegValue(afcDisableRegSpec, modulation != MODULATION_FM);
 
     RADIO_SetupAGC(modulation == MODULATION_AM, false);

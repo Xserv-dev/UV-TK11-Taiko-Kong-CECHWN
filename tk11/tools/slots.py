@@ -2,7 +2,7 @@
 """Slots and configs of a TK11: shows them, puts a firmware in a slot, empties a slot, resets a config.
 
     tk11/flash/.venv/bin/python tk11/tools/slots.py
-    tk11/flash/.venv/bin/python tk11/tools/slots.py --install 1 build/CECHWN/f4hwn.cechwn.bin
+    tk11/flash/.venv/bin/python tk11/tools/slots.py --install 1 build/CECHWN/tk11-cechwn.bin
     tk11/flash/.venv/bin/python tk11/tools/slots.py --empty 1
     tk11/flash/.venv/bin/python tk11/tools/slots.py --reset-config 1
 

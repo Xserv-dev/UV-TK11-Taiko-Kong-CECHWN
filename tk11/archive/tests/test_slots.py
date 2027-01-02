@@ -22,7 +22,7 @@ from common import ROOT, VERSION, last_dump
 from emulator import RESTARTED, Cable, build
 
 WORK = mb.WORK
-IMAGE = ROOT / "build/CECHWN/f4hwn.cechwn.bin"
+IMAGE = ROOT / "build/CECHWN/tk11-cechwn.bin"
 PLAIN = IMAGE.read_bytes()
 
 

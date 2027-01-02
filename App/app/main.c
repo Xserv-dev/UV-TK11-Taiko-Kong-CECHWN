@@ -74,44 +74,6 @@ static void VFO_RestoreBackup(void) {
     }
 }
 
-static void toggle_chan_scanlist(void)
-{   // toggle the selected channels scanlist setting
-
-    if (SCANNER_IsScanning())
-        return;
-
-    if(!IS_MR_CHANNEL(gTxVfo->CHANNEL_SAVE)) {
-#ifdef ENABLE_SCAN_RANGES
-        CHFRSCANNER_ScanRange();
-#endif
-        return;
-    }
-    
-    ChannelAttributes_t *att = MR_GetChannelAttributes(gTxVfo->CHANNEL_SAVE);
-
-    // Remove exclude
-    if(att->exclude == true)
-    {
-        att->exclude = false;
-        MR_SaveChannelAttributesToFlash(gTxVfo->CHANNEL_SAVE, att);
-    } 
-    else 
-    {
-        uint8_t scanlist = gTxVfo->SCANLIST_PARTICIPATION;
-
-        scanlist++;
-
-        if (scanlist > SCAN_LIST_MODE_ALL)
-            scanlist = 0;
-
-        gTxVfo->SCANLIST_PARTICIPATION = scanlist;
-
-        SETTINGS_UpdateChannel(gTxVfo->CHANNEL_SAVE, gTxVfo, true);
-    }
-
-    gVfoConfigureMode = VFO_CONFIGURE;
-    gFlagResetVfos    = true;
-}
 
 static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
 {
@@ -141,71 +103,11 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             break;
 
         case KEY_1:
-            if (!IS_FREQ_CHANNEL(gTxVfo->CHANNEL_SAVE)) {
-                HideFKeyIcon();
-
-#ifdef ENABLE_COPY_CHAN_TO_VFO
-                if (!gEeprom.VFO_OPEN || gCssBackgroundScan) {
-                    gBeepToPlay = BEEP_500HZ_60MS_DOUBLE_BEEP_OPTIONAL;
-                    return;
-                }
-
-                if (gScanStateDir != SCAN_OFF) {
-                    if (gCurrentFunction != FUNCTION_INCOMING ||
-                        gRxReceptionMode == RX_MODE_NONE      ||
-                        gScanPauseDelayIn_10ms == 0)
-                    {   // scan is running (not paused)
-                        return;
-                    }
-                }
-
-                const uint8_t vfo = gEeprom.TX_VFO;
-
-                if (IS_MR_CHANNEL(gEeprom.ScreenChannel[vfo]))
-                {   // copy channel to VFO, then swap to the VFO
-
-                    gEeprom.ScreenChannel[vfo] = FREQ_CHANNEL_FIRST + gEeprom.VfoInfo[vfo].Band;
-                    gEeprom.VfoInfo[vfo].CHANNEL_SAVE = gEeprom.ScreenChannel[vfo];
-
-                    RADIO_SelectVfos();
-                    RADIO_ApplyOffset(gRxVfo);
-                    RADIO_ConfigureSquelchAndOutputPower(gRxVfo);
-                    RADIO_SetupRegisters(true);
-
-                    //SETTINGS_SaveChannel(channel, gEeprom.RX_VFO, gRxVfo, 1);
-
-                    gRequestSaveChannel = 1;
-                    gRequestSaveVFO = true;
-                    gUpdateDisplay = true;
-                }
-#endif
-                return;
-            }
-
-#ifdef ENABLE_WIDE_RX
-            if(gTxVfo->Band == BAND7_470MHz && gTxVfo->pRX->Frequency < _1GHz_in_KHz) {
-                    gTxVfo->pRX->Frequency = _1GHz_in_KHz;
-                    return;
-            }
-#endif
-            gTxVfo->Band += 1;
-
-            if (gTxVfo->Band == BAND5_350MHz && !gSetting_350EN) {
-                // skip if not enabled
-                gTxVfo->Band += 1;
-            } else if (gTxVfo->Band >= BAND_N_ELEM){
-                // go arround if overflowed
-                gTxVfo->Band = BAND1_50MHz;
-            }
-
-            gEeprom.ScreenChannel[Vfo] = FREQ_CHANNEL_FIRST + gTxVfo->Band;
-            gEeprom.FreqChannel[Vfo]   = FREQ_CHANNEL_FIRST + gTxVfo->Band;
-
-            gRequestSaveVFO            = true;
-            gVfoConfigureMode          = VFO_CONFIGURE_RELOAD;
-
-            gRequestDisplayScreen      = DISPLAY_MAIN;
-
+            gSquelchLevelOriginal = gEeprom.SQUELCH_LEVEL;
+            gEeprom.SQUELCH_LEVEL = (gEeprom.SQUELCH_LEVEL + 1u) % 10u;
+            gVfoConfigureMode = VFO_CONFIGURE;
+            gRequestSaveChannel = 1;
+            gWasFKeyPressed = false;
             break;
 
         case KEY_2:
@@ -216,10 +118,19 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             break;
 
         case KEY_3:
+            #ifdef ENABLE_FEAT_F4HWN_OVERLAY_APPS
+                HideFKeyIcon();
+                gWasFKeyPressed = false;
+                APP_MenuOpen(0xFFu);
+                gRequestDisplayScreen = DISPLAY_MAIN;
+                gUpdateStatus = true;
+                gUpdateDisplay = true;
+            #else
             #ifdef ENABLE_FEAT_F4HWN
                 gVfoConfigureMode     = VFO_CONFIGURE;
             #endif
             COMMON_SwitchVFOMode();
+            #endif
 
             break;
 
@@ -240,27 +151,8 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             break;
 
         case KEY_5:
-            if(!beep) {
-#ifdef ENABLE_NOAA
-                if (!IS_NOAA_CHANNEL(gTxVfo->CHANNEL_SAVE)) {
-                    gEeprom.ScreenChannel[Vfo] = gEeprom.NoaaChannel[gEeprom.TX_VFO];
-                }
-                else {
-                    gEeprom.ScreenChannel[Vfo] = gEeprom.MrChannel[gEeprom.TX_VFO];
-#ifdef ENABLE_VOICE
-                        gAnotherVoiceID = VOICE_ID_CHANNEL_MODE;
-#endif
-                }
-                gRequestSaveVFO   = true;
-                gVfoConfigureMode = VFO_CONFIGURE_RELOAD;
-#elif defined(ENABLE_SPECTRUM) || defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
-                ACTION_Spectrum();
-#endif
-            }
-            else {
-                toggle_chan_scanlist();
-            }
-
+            ACTION_Wn();
+            gWasFKeyPressed = false;
             break;
 
         case KEY_6:
@@ -268,37 +160,13 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
             break;
 
         case KEY_7:
-            // F + 7 opens the overlay-apps menu when that support is built;
-            // otherwise it launches the resident game (GAME); otherwise VOX.
-#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_GAME)
-            if (!beep) {
-#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS)
-                APP_MenuOpen(0xFFu);       // overlay-apps selector
-#else
-                APP_RunBreakout();         // resident game (no overlay support)
-#endif
-            } else {
-#endif
-#ifdef ENABLE_VOX
-                ACTION_Vox();
-//#else
-//              toggle_chan_scanlist();
-#endif
-#if defined(ENABLE_FEAT_F4HWN_OVERLAY_APPS) || defined(ENABLE_FEAT_F4HWN_GAME)
-            }
-#endif
-
+            ACTION_Spectrum();
+            gWasFKeyPressed = false;
             break;
 
         case KEY_8:
-            if (!beep) {
-                ACTION_BackLightOnDemand(); 
-            }
-            else {
-                gTxVfo->FrequencyReverse = gTxVfo->FrequencyReverse == false;
-                gRequestSaveChannel = 1;
-            }
-
+            ACTION_SwitchDemodul();
+            gWasFKeyPressed = false;
             break;
 
         case KEY_9:
@@ -330,17 +198,6 @@ static void processFKeyFunction(const KEY_Code_t Key, const bool beep)
                 if (gScanStateDir != SCAN_OFF) {
                     RADIO_NextValidList(isKeyUp ? 1 : -1);
                     UI_MAIN_NotifyScanListChanged();
-                } else {
-                    // Adjust squelch: UP increments, DOWN decrements
-                    if (gSquelchLevelOriginal == 10)
-                        gSquelchLevelOriginal =  gEeprom.SQUELCH_LEVEL;
-
-                    if (isKeyUp) {
-                        if (gEeprom.SQUELCH_LEVEL < 9) gEeprom.SQUELCH_LEVEL++;
-                    } else {
-                        if (gEeprom.SQUELCH_LEVEL > 0) gEeprom.SQUELCH_LEVEL--;
-                    }
-                    gVfoConfigureMode = VFO_CONFIGURE;
                 }
 
                 gWasFKeyPressed = false;
@@ -960,13 +817,6 @@ static void MAIN_Key_UP_DOWN(bool bKeyPressed, bool bKeyHeld, int8_t Direction)
     if (!gEeprom.SET_NAV) {
         Direction = -Direction;
     }
-
-#ifdef ENABLE_FEAT_F4HWN // Set Squelch F + UP or Down
-    if(gWasFKeyPressed) {
-        processFKeyFunction(Direction == 1 ? KEY_UP : KEY_DOWN, true);
-        return;
-    }
-#endif
 
 #ifdef ENABLE_FEAT_F4HWN_RESCUE_OPS
     gRemoveOffset = false;

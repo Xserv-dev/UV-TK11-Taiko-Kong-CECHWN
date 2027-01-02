@@ -108,7 +108,7 @@
                 "ENABLE_FEAT_F4HWN_MEMORY_MAP": true,
                 "ENABLE_FEAT_F4HWN_FREE_SECTOR": true,
                 "VERSION_STRING_1": "v0.22",
-                "VERSION_STRING_2": "v1.2.0"
+                "VERSION_STRING_2": "v1.3.0"
             }
         },
         {
@@ -118,7 +118,7 @@
                 "ENABLE_FEAT_F4HWN_QRCODE": true,
                 "ENABLE_FEAT_F4HWN_MEM": true,
                 "EDITION_STRING": "Custom",
-                "TARGET": "f4hwn.custom"
+                "TARGET": "tk11-custom"
             }
         },
         {
@@ -171,7 +171,8 @@
                 "AUTHOR_STRING": "CECHWN",
                 "AUTHOR_STRING_2": "CECHWN",
                 "EDITION_STRING": "CECHWN",
-                "TARGET": "f4hwn.cechwn"
+                "TARGET": "tk11-cechwn",
+                "FIRMWARE_BIN_NAME": "tk11-cechwn"
             }
         }
     ],

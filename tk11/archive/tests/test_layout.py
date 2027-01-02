@@ -19,7 +19,7 @@ DUMP = IMAGE.read_bytes()
 READY = cleared(DUMP)       # the same radio, without what an earlier flash layout may have left
 BLANK = b"\xff" * SECTOR
 LOGO = 0x156000
-IMAGE_FILE = ROOT / "build/CECHWN/f4hwn.cechwn.bin"
+IMAGE_FILE = ROOT / "build/CECHWN/tk11-cechwn.bin"
 
 HEADER = (ROOT / "App/driver/flash_layout.h").read_text()
 VERSION = int(re.search(r"^#define LAYOUT_VERSION\s+(\d+)$", HEADER, re.M)[1])
@@ -150,7 +150,7 @@ def page_agrees() -> str:
     if ("ENABLE_FMRADIO" in options and "ENABLE_FMRADIO_EMBEDDED" not in options
             and "ENABLE_SPECTRUM" not in options):
         assert told == image, f"the image has {image} bytes"
-        link_map = (ROOT / "build/CECHWN/f4hwn.cechwn.map").read_text()
+        link_map = (ROOT / "build/CECHWN/tk11-cechwn.map").read_text()
         ram_end = int(re.search(r"(0x\w+)\s+_end = \.", link_map)[1], 0)
         assert int(re.search(r"^const RAM_END = (0x\w+);", page, re.M)[1], 0) == ram_end
     text = re.search(r"^const LAYOUT = \[(.*?)^\];", page, re.S | re.M)[1]

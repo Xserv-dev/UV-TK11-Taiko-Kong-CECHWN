@@ -167,7 +167,8 @@ void FUNCTION_Transmit()
 
     RADIO_SetTxParameters();
 
-    // turn the RED LED on
+    // The TK11 TX indicator is red only. Clear the receive LED before enabling TX.
+    BK4819_ToggleGpioOut(BK4819_GPIO6_PIN2_GREEN, false);
     BK4819_ToggleGpioOut(BK4819_GPIO5_PIN1_RED, true);
 
 #ifdef ENABLE_TX1750

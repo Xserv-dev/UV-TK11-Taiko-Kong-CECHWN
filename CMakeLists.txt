@@ -73,8 +73,12 @@ else()
     set(EXE_NAME "firmware")
 endif()
 
+if(NOT FIRMWARE_BIN_NAME)
+    set(FIRMWARE_BIN_NAME "${EXE_NAME}")
+endif()
+
 if(DEV)
-    if(NOT "${TARGET}" STREQUAL "f4hwn.cechwn")
+    if(NOT "${TARGET}" STREQUAL "tk11-cechwn")
         message(FATAL_ERROR "DEV is only supported for the CECHWN target")
     endif()
     set(DISPLAY_VERSION_STRING_2 "${VERSION_STRING_2} Dev")
@@ -140,9 +144,9 @@ target_link_options(${EXE_NAME} PRIVATE -Wl,--no-warn-rwx-segment)
 add_custom_command(
     TARGET ${EXE_NAME}
     POST_BUILD
-    COMMAND ${CMAKE_OBJCOPY} -O binary ${EXE_NAME}.elf ${EXE_NAME}.bin.tmp
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/check_image.py" ${EXE_NAME}.bin.tmp
-    COMMAND ${CMAKE_COMMAND} -E rename ${EXE_NAME}.bin.tmp ${EXE_NAME}.bin
+    COMMAND ${CMAKE_OBJCOPY} -O binary ${EXE_NAME}.elf ${FIRMWARE_BIN_NAME}.bin.tmp
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/cmake/check_image.py" ${FIRMWARE_BIN_NAME}.bin.tmp
+    COMMAND ${CMAKE_COMMAND} -E rename ${FIRMWARE_BIN_NAME}.bin.tmp ${FIRMWARE_BIN_NAME}.bin
     COMMENT "Generating .bin file"
     VERBATIM
 )
@@ -167,9 +171,9 @@ if(DEV)
         TARGET ${EXE_NAME}
         POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_BINARY_DIR}/${EXE_NAME}.bin"
-                "${CMAKE_SOURCE_DIR}/archive/f4hwn.cechwn.development.bin"
-        COMMENT "Preparing archive/f4hwn.cechwn.development.bin"
+                "${CMAKE_CURRENT_BINARY_DIR}/${FIRMWARE_BIN_NAME}.bin"
+                "${CMAKE_SOURCE_DIR}/archive/tk11-cechwn.development.bin"
+        COMMENT "Preparing archive/tk11-cechwn.development.bin"
     )
 endif()
 

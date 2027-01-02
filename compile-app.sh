@@ -8,6 +8,7 @@
 #   ./compile-app.sh breakout       # build one app
 #   ./compile-app.sh aprs pocsagrx  # build several apps
 #   ./compile-app.sh fm             # Broadcast FM only
+#   RTTY_TARGET=UVK5V3 ./compile-app.sh rtty
 #
 # Each app is compiled in the uvk1-uvk5v3 Docker image, linked at the pinned
 # overlay VMA, packed into build/Apps/<Name>.app (named after the app's human
@@ -104,6 +105,7 @@ for app in "${TARGETS[@]}"; do
     if docker run --rm --network none ${TTY_ARG:+"$TTY_ARG"} -u "$(id -u):$(id -g)" \
             -v "$work":/work -w "/work/App/apps/$app" \
             -e PATH="/opt/toolchain/bin:/usr/bin:/bin" -e APP_VMA="$APP_VMA" \
+            -e RTTY_TARGET="${RTTY_TARGET:-TK11}" \
             "$IMAGE" bash -c "set -eo pipefail; rm -f -- \"\$1\"; sed 's/\r$//' ./build.sh | bash" \
             bash "$app.map"; then
         blobs=("$APPS_DIR/$app"/*.app)
